@@ -473,6 +473,8 @@ def parse_args(argv):
                                                                "assume the frames span exactly 360 degrees")
     ap.add_argument("-stereo_deg", type=float, default=4.0,
                     help="VR: angle between the left- and right-eye photos (default 4; negative swaps)")
+    ap.add_argument("-noswap", action="store_true",
+                    help="VR: start with the eyes not swapped (default is swapped; the panel toggles it)")
     ap.add_argument("-reverse", action="store_true", help="reverse the horizontal drag/arrow direction")
     ap.add_argument("-reverse_v", action="store_true", help="reverse the vertical drag/arrow direction")
     ap.add_argument("-preview_format", choices=("auto", "jpg", "png"), default="auto",
@@ -568,7 +570,7 @@ def main(argv=None):
     manifest = {
         "title": title, "codec": args.codec, "mime": {"jpg": "image/jpeg", "webp": "image/webp"}.get(args.codec),
         "hframes": hf, "vframes": vf, "width": tw, "height": th, "wrap": layout.wrap,
-        "reverse": args.reverse, "reverseV": args.reverse_v, "stereoDeg": args.stereo_deg,
+        "reverse": args.reverse, "reverseV": args.reverse_v, "stereoDeg": args.stereo_deg, "swapEyes": not args.noswap,
         "hAngles": layout.h_angles, "vAngles": layout.v_angles, "layers": layers_out,
     }
     payload = json.dumps(manifest, separators=(",", ":")).replace("</", "<\\/")
@@ -848,10 +850,18 @@ const PANEL_BUTTONS = [
   { label: "Exit VR", act: () => xr.session.end() },
   { label: "Depth −", act: () => vrDepth(-1) },
   { label: "Depth +", act: () => vrDepth(1) },
+  { label: "Size −", act: () => vrSize(1 / 1.25) },
+  { label: "Size +", act: () => vrSize(1.25) },
   { label: "Spin", act: () => { xr.spin = !xr.spin; }, on: () => xr.spin },
   { label: "Recenter", act: () => { xr.layout = null; } },
+  { label: "Reset size", act: () => vrSize(0) },
 ];
-const PCOLS = 4, PROWS = 2;
+const PCOLS = 4, PROWS = 3;
+
+function vrSize(f) {                     // f = factor, 0 = back to 1
+  xr.scale = f ? Math.max(0.2, Math.min(6, xr.scale * f)) : 1;
+  vrPhotoGeometry();
+}
 
 function vrLayer(d) {
   if (S.layers.length < 2) return;
@@ -886,13 +896,13 @@ function vrInit(session) {
   const label = document.createElement("canvas"); label.width = 1024; label.height = 96;
   const panel = document.createElement("canvas"); panel.width = 1024; panel.height = 512;
   xr = {
-    session, gl, prog, swap: false, spin: false, layout: null,
+    session, gl, prog, swap: S.swapEyes !== false, spin: false, layout: null, scale: 1, drags: new Map(), pinch2: null,
     tex: [tex(), tex()], shownIdx: [-1, -1], want: [-1, -1],
     labelTex: tex(), labelCanvas: label, labelText: "",
     panelTex: tex(), panelCanvas: panel, panelKey: "", hover: -1,
     dotTex: tex([90, 220, 255, 255]), cursorTex: tex([255, 255, 255, 255]),
     dynBuf: gl.createBuffer(), dots: [], cursors: [],
-    refSpace: null, drag: null, stickAcc: [0, 0], spinAcc: 0, buttons: new Map(), hands: new Map(), lastPress: 0,
+    refSpace: null, stickAcc: [0, 0], spinAcc: 0, buttons: new Map(), hands: new Map(), lastPress: 0,
     loc: { p: gl.getAttribLocation(prog, "p"), t: gl.getAttribLocation(prog, "t"),
            P: gl.getUniformLocation(prog, "P"), V: gl.getUniformLocation(prog, "V"),
            tex: gl.getUniformLocation(prog, "tex") }
@@ -928,7 +938,8 @@ function buttonAt(hit) {
   const col = Math.floor(hit.x * PCOLS), row = Math.floor(hit.y * PROWS);
   const fx = hit.x * PCOLS - col, fy = hit.y * PROWS - row;
   if (fx < 0.05 || fx > 0.95 || fy < 0.08 || fy > 0.92) return -1;   // gaps between buttons
-  return row * PCOLS + col;
+  const i = row * PCOLS + col;
+  return i < PANEL_BUTTONS.length ? i : -1;
 }
 function pressButton(i) {
   const now = performance.now();
@@ -944,16 +955,22 @@ function vrLayout(pose) {
   const head = V3.of(pose.transform.position);
   let f = V3.rot(pose.transform.orientation, [0, 0, -1]); f = V3.norm([f[0], 0, f[2]]);
   const up = [0, 1, 0], r = V3.norm(V3.cross(f, up));
-  const ph = 0.8, pw = ph * S.width / S.height;
   const photoC = V3.add(head, V3.mul(f, 1.2));
   const tilt = 35 * Math.PI / 180;    // panel leans back like a lectern
   const pv = V3.norm(V3.add(V3.mul(up, Math.cos(tilt)), V3.mul(f, Math.sin(tilt))));
   xr.layout = {
     r, up, f,
-    photo: quadBuffer({ c: photoC, u: r, v: up, w: pw, h: ph }),
-    label: quadBuffer({ c: V3.add(photoC, [0, -ph / 2 - 0.06, 0]), u: r, v: up, w: 0.75, h: 0.07 }),
-    panel: quadBuffer({ c: V3.add(V3.add(head, V3.mul(f, 0.42)), [0, -0.38, 0]), u: r, v: pv, w: 0.40, h: 0.20 }),
+    photoC, photo: null, label: null,
+    panel: quadBuffer({ c: V3.add(V3.add(head, V3.mul(f, 0.42)), [0, -0.38, 0]), u: r, v: pv, w: 0.40, h: 0.30 }),
   };
+  vrPhotoGeometry();
+}
+function vrPhotoGeometry() {             // photo 0.8 m tall at size 1, label just under it
+  const L = xr.layout;
+  if (!L) return;
+  const ph = 0.8 * xr.scale, pw = ph * S.width / S.height;
+  L.photo = quadBuffer({ c: L.photoC, u: L.r, v: L.up, w: pw, h: ph });
+  L.label = quadBuffer({ c: V3.add(L.photoC, [0, -ph / 2 - 0.06, 0]), u: L.r, v: L.up, w: 0.75, h: 0.07 });
 }
 
 function vrUpload(eye, idx) {          // fetch the decoded frame and put it on that eye's texture
@@ -1041,8 +1058,8 @@ function vrInput(frame, dt) {
       if (wrist && tips.every(Boolean)) {
         const curl = Math.max(...tips.map(t => V3.dist(t, wrist)));
         const fist = hs.fist ? curl < 0.125 : curl < 0.105;
-        if (fist && !hs.fist && !xr.drag) xr.drag = { kind: "wrist", src, start: wrist, h: state.h, v: state.v, moved: true };
-        if (!fist && hs.fist && xr.drag && xr.drag.src === src && xr.drag.kind === "wrist") xr.drag = null;
+        if (fist && !hs.fist && !xr.drags.has(src)) vrAddDrag(src, { kind: "wrist", start: wrist });
+        if (!fist && hs.fist && xr.drags.has(src) && xr.drags.get(src).kind === "wrist") vrEndDragOf(src);
         hs.fist = fist;
       }
     }
@@ -1059,6 +1076,9 @@ function vrInput(frame, dt) {
         xr.stickAcc[1] += -ax[1] * dt * 8 * VS;
         const n = Math.trunc(xr.stickAcc[1]);
         if (n) { setV(state.v + n); xr.stickAcc[1] -= n; xr.want = [-1, -1]; }
+      } else if (V === 1 && Math.abs(ax[1]) > 0.15) {
+        xr.scale = Math.max(0.2, Math.min(6, xr.scale * Math.exp(-ax[1] * dt * 0.7)));   // up = bigger
+        vrPhotoGeometry();
       }
       // A / X = next layer, B / Y = swap eyes
       const press = (i, fn) => { const b = gp.buttons[i], k = key + i, was = xr.buttons.get(k);
@@ -1068,19 +1088,29 @@ function vrInput(frame, dt) {
     }
   }
   xr.hover = hover;
-  // dragging: half a metre of hand travel = one full sweep
-  if (xr.drag) {
+  // one hand dragging: half a metre of travel = one full sweep.
+  // two hands (pinch, trigger, grip or fist): pull apart / together to resize, as in GlobeVisualizer.
+  const pos = new Map();
+  for (const [src, d] of xr.drags) {
     let p = null;
-    if (xr.drag.kind === "wrist") p = jointPos(frame, xr.drag.src.hand, "wrist");
-    else { const pose = frame.getPose(xr.drag.space, ref); p = pose && V3.of(pose.transform.position); }
-    if (p && L) {
-      const d = V3.sub(p, xr.drag.start), dx = V3.dot(d, L.r), dy = d[1];
-      if (Math.abs(dx) > 0.01 || Math.abs(dy) > 0.01) xr.drag.moved = true;
-      setH(xr.drag.h + Math.round(dx / 0.5 * H) * HS);
-      if (V > 1) setV(xr.drag.v - Math.round(dy / 0.5 * V) * VS);
-    }
+    if (d.kind === "wrist") p = jointPos(frame, src.hand, "wrist");
+    else { const pose = frame.getPose(d.space, ref); p = pose && V3.of(pose.transform.position); }
+    if (p && d.restart) { d.start = p; d.restart = false; }
+    if (p) pos.set(src, p);
   }
-  if (xr.spin && !xr.drag) {            // slow turntable, 30 deg/s; partial sweeps rock back and forth
+  if (xr.drags.size >= 2 && pos.size >= 2) {
+    const [a, b] = [...pos.values()], dist = V3.dist(a, b);
+    if (!xr.pinch2) xr.pinch2 = { dist: Math.max(0.03, dist), scale: xr.scale };
+    xr.scale = Math.max(0.2, Math.min(6, xr.pinch2.scale * dist / xr.pinch2.dist));
+    vrPhotoGeometry();
+  } else if (xr.drags.size === 1 && pos.size === 1 && L) {
+    xr.pinch2 = null;
+    const [src, d] = [...xr.drags][0], p = pos.get(src);
+    const dd = V3.sub(p, d.start), dx = V3.dot(dd, L.r), dy = dd[1];
+    setH(d.h + Math.round(dx / 0.5 * H) * HS);
+    if (V > 1) setV(d.v - Math.round(dy / 0.5 * V) * VS);
+  } else xr.pinch2 = null;
+  if (xr.spin && !xr.drags.size) {            // slow turntable, 30 deg/s; partial sweeps rock back and forth
     xr.spinDir = xr.spinDir || 1;
     xr.spinAcc += dt * 30 / STEP_DEG * HS * xr.spinDir;
     const n = Math.trunc(xr.spinAcc);
@@ -1104,13 +1134,21 @@ function vrSelectStart(e) {
   if (hs && hs.fist) return;            // a fist is already grabbing
   const space = src.gripSpace || src.targetRaySpace;
   const pose = e.frame.getPose(space, xr.refSpace);
-  if (!pose) return;
-  xr.drag = { kind: "space", space, src, start: V3.of(pose.transform.position), h: state.h, v: state.v,
-              t: performance.now(), moved: false };
+  if (!pose || xr.drags.has(src)) return;
+  vrAddDrag(src, { kind: "space", space, start: V3.of(pose.transform.position) });
+}
+function vrAddDrag(src, d) {
+  d.h = state.h; d.v = state.v;
+  xr.drags.set(src, d); xr.pinch2 = null;
+}
+function vrEndDragOf(src) {
+  xr.drags.delete(src); xr.pinch2 = null;
+  // the hand still holding on carries on rotating from where things are now
+  for (const d of xr.drags.values()) { d.h = state.h; d.v = state.v; d.restart = true; }
 }
 function vrSelectEnd(e) {
-  if (!xr.drag || xr.drag.src !== e.inputSource || xr.drag.kind !== "space") return;
-  xr.drag = null;
+  const d = xr.drags.get(e.inputSource);
+  if (d && d.kind === "space") vrEndDragOf(e.inputSource);
 }
 
 let lastT = 0;

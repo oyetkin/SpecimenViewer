@@ -26,4 +26,15 @@ python pack360.py examples/360tarama1 -out seedling.html
 python pack360.py examples/2018_heart/katman1B examples/2018_heart/katman2B -out heart.html
 ```
 
+## VR
+
+Every viewer has an **Enter VR** button (WebXR, no app needed). Each eye gets a real photo a few degrees apart
+(`-stereo_deg`), so the specimen appears in stereo. Eyes start swapped; use the panel's Swap eyes (or `-noswap`) if depth looks inside-out.
+
+| Action | Controllers | Hands |
+|---|---|---|
+| Rotate | Hold trigger or grip and move sideways, or thumbstick left/right | Pinch (away from the panel) and move, or make a fist and move |
+| Resize | Both triggers and pull apart / together, thumbstick up/down (single-axis scans) | Pinch with both hands and pull apart / together |
+| Panel: layers, swap eyes, depth −/+, size −/+, spin, recenter, reset size, exit | Point and pull the trigger | Poke a button with your fingertip, or point and pinch |
+
 VR mode needs HTTPS (GitHub Pages works) or localhost.
