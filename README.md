@@ -33,8 +33,9 @@ Every viewer has an **Enter VR** button (WebXR, no app needed). Each eye gets a 
 
 | Action | Controllers | Hands |
 |---|---|---|
-| Rotate | Hold trigger or grip and move sideways, or thumbstick left/right | Pinch (away from the panel) and move, or make a fist and move |
+| Rotate | Hold trigger or grip and move sideways, or thumbstick left/right | Pinch (away from the panel) and move sideways |
 | Resize | Both triggers and pull apart / together, thumbstick up/down (single-axis scans) | Pinch with both hands and pull apart / together |
-| Panel: layers, swap eyes, depth −/+, size −/+, spin, recenter, reset size, exit | Point and pull the trigger | Poke a button with your fingertip, or point and pinch |
+| Look around the specimen | Move your head sideways (head tracking, ±24 frames; `-head_frames`) | same |
+| Panel: layers, swap eyes, depth −/+, size −/+, spin, recenter, reset size, head tracking on/reversed/off, exit | Point and pull the trigger | Poke a button with your fingertip, or point and pinch |
 
 VR mode needs HTTPS (GitHub Pages works) or localhost.
