@@ -1,0 +1,36 @@
+# 3D experiments: live previews
+
+Interactive previews of three free-viewpoint experiments on the turntable scans. Code, method notes
+and full results live in [`light_field/`](../light_field/), [`sdf_mesh/`](../sdf_mesh/) and
+[`gaussian_splatting/`](../gaussian_splatting/); this folder only holds the web viewers and the
+assets they load, so GitHub Pages can serve them.
+
+| Experiment | Live preview | Size | Notes |
+|---|---|---|---|
+| Light field (unstructured lumigraph, WebGL2) | [purple flower](https://oyetkin.github.io/SpecimenViewer/experiments/light_field/purple_flower.html) | 7.4 MB, self-contained | Drag to turn and look from above or below; "Mark filled-in" shows surface no photo saw. |
+| SDF / watertight mesh (NeuS on CPU) | [purple flower](https://oyetkin.github.io/SpecimenViewer/experiments/sdf_mesh/purple_flower.html) | 3.8 MB glb | Clay mount cropped. Switch colour, lit, and geometry-only views. |
+| Gaussian splatting | [purple flower](https://oyetkin.github.io/SpecimenViewer/experiments/gaussian_splatting/viewer.html?scan=purple_flower) · [LED](https://oyetkin.github.io/SpecimenViewer/experiments/gaussian_splatting/viewer.html?scan=led) | 20 MB / 28 MB ply | Standard 3DGS .ply with SH degree 3, drawn with [GaussianSplats3D](https://github.com/mkkellogg/GaussianSplats3D). Left drag orbits, right drag pans, wheel zooms. |
+
+Held-out PSNR (frames left out of training): light field n/a (it shows the photos themselves),
+SDF mesh 30.7 dB, splats 32.1 dB (purple flower) and 28.7 dB (LED).
+
+## Failed splat runs
+
+Kept because they show what goes wrong:
+
+- [Backdrop shell (LED)](gaussian_splatting/failures/1_backdrop_shell_led.jpg): splats painted the static backdrop onto a shell around the specimen.
+- [Wrong spin direction (flower)](gaussian_splatting/failures/2_wrong_spin_direction_flower.jpg)
+- [Wrong axis tilt (LED)](gaussian_splatting/failures/3_wrong_axis_tilt_led.jpg)
+- [Backdrop shell, angle grid (LED)](gaussian_splatting/failures/4_led_shell_angle_grid.jpg)
+
+## Files
+
+```
+light_field/purple_flower.html        copy of light_field/demo/purple_flower_lightfield.html
+sdf_mesh/purple_flower.html           sdf_mesh/viewer.html, defaulting to purple_flower.glb
+sdf_mesh/purple_flower.glb            copy of sdf_mesh/results/purple_flower/mesh_cropped.glb
+gaussian_splatting/viewer.html        splat viewer (?scan=purple_flower | led)
+gaussian_splatting/*.ply, *.json      trained splats and their training metadata
+```
+
+The three.js and GaussianSplats3D viewers load their libraries from jsDelivr, so they need a network connection.

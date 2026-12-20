@@ -1,0 +1,20 @@
+{
+ "folder": "../examples/360_scan_led",
+ "frames": 256,
+ "size": [
+  210,
+  280
+ ],
+ "iters": 6000,
+ "gaussians": 119410,
+ "per_turn_detected": 256.3739184763811,
+ "per_turn_refined": 256.6284676208884,
+ "elev_deg": -3.892447114588458,
+ "tilt_deg": -17.018592817171303,
+ "axis_x": 0.2406623214483261,
+ "test_psnr": 28.708889603614807,
+ "seconds": 8205.299607276917,
+ "sharpness_weighting": true,
+ "reverse": false,
+ "holdout": 8
+}
