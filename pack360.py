@@ -1,0 +1,1045 @@
+#!/usr/bin/env python3
+"""
+pack360.py - package specimen scan folders into one self-contained HTML5 viewer.
+
+Usage:
+    python pack360.py [-inf_location DIR_OR_FILE] layer1/ [layer2/ ...] [-out 3dviewer.html]
+    python pack360.py parent_folder/ [-out 3dviewer.html]     (finds subfolders with scan.inf)
+
+Each folder given on the command line is one layer. The scan layout comes from scan.inf
+(the same KEY,VALUE file the 2018 Processing scanner writes):
+
+    MIN_VERT_FRAME,60
+    MAX_VERT_FRAME,90
+    MIN_HORIZ_FRAME,0
+    HORIZ_FRAME_INCREMENT,1
+    VERT_FRAME_INCREMENT,1
+    MAX_HORIZ_FRAME,30
+
+Instead of layer folders you can give a parent folder: it is searched for subfolders that
+contain scan.inf (sorted by path), and each one becomes a layer.
+
+scan.inf is taken from -inf_location if given, else from the first layer folder, else
+from the current directory. It is optional: without it the scan is treated as a single-axis
+sweep of Frame####.png files. The angles are then worked out from the images: the
+script finds where the specimen comes back to its starting view (one full turn), drops
+any repeated frames past 360 degrees, and wraps around (-frames360 / -noautoangle override).
+
+Frame data comes from each layer's preview image, exactly as in View2AxisLayers3.pde:
+  * preview.png / preview.jpg in the layer folder is used as is if it exists;
+  * otherwise it is built from the full-size PNGs (native size by default, -tile to scale,
+    tiles laid out with columns = horizontal frames, rows = vertical frames) and saved
+    back into the layer folder, so later runs (and the Processing viewer) reuse it.
+
+The output is a single HTML file with the frames embedded. Three codecs:
+  -codec webp  (default) one WebP per frame; about 40% smaller than JPEG at equal quality,
+               works in every current browser
+  -codec jpg   one JPEG per frame
+  -codec h264  inter-frame compression at high quality (low CRF), decoded frame by frame
+               in the browser with WebCodecs. Needs:  pip install av
+
+Requires Python 3.8+ and Pillow (pip install pillow); PyAV only for -codec h264.
+Note: JPEG (and JPEG 2000) code each 8x8 block independently, so tiling frames into one
+sheet does not exploit inter-frame similarity; only the h264 mode does.
+
+Oguz Yetkin, 2018 (original Processing scanner/viewer); Python/HTML5 port 2026.
+CC BY 4.0
+"""
+
+import argparse
+import base64
+import io
+import json
+import math
+import os
+import re
+import sys
+
+try:
+    from PIL import Image
+except ImportError:
+    sys.exit("pack360: Pillow is required:  pip install pillow")
+
+Image.MAX_IMAGE_PIXELS = None  # previews are intentionally huge
+
+JPEG_MAX_SIDE = 65500
+INF_KEYS = ("MIN_VERT_FRAME", "MAX_VERT_FRAME", "MIN_HORIZ_FRAME", "MAX_HORIZ_FRAME",
+            "HORIZ_FRAME_INCREMENT", "VERT_FRAME_INCREMENT")
+
+
+def log(*a):
+    print("pack360:", *a, file=sys.stderr)
+
+
+# ---------------------------------------------------------------- scan layout
+
+def find_inf(inf_location, layers):
+    """-inf_location if given, else the first layer's own scan.inf, else ./scan.inf."""
+    cands = []
+    if inf_location:
+        cands.append(inf_location if os.path.isfile(inf_location)
+                     else os.path.join(inf_location, "scan.inf"))
+    cands += [os.path.join(layers[0], "scan.inf"), "scan.inf"]
+    for c in cands:
+        if os.path.isfile(c):
+            return c
+    return None
+
+
+def _is_scan_dir(names):
+    low = {n.lower() for n in names}
+    return ("scan.inf" in low or any(n in low for n in ("preview.png", "preview.jpg", "preview.jpeg"))
+            or any(re.match(r"^frame\d+(_\d+)?\.png$", n) for n in low))
+
+
+def expand_layers(paths):
+    """A path that holds a scan is one layer. Any other folder is searched (recursively) for
+    scan folders: those with scan.inf if there are any, else those with Frame*.png or a preview.
+    Files at the top level (e.g. Xpreview_*.jpg) are ignored."""
+    out = []
+    for p in paths:
+        if _is_scan_dir(os.listdir(p)):
+            out.append(p)
+            continue
+        with_inf, other = [], []
+        for root, dirs, files in os.walk(p):
+            dirs.sort()
+            if root == p:
+                continue
+            if any(f.lower() == "scan.inf" for f in files):
+                with_inf.append(root)
+            elif _is_scan_dir(files):
+                other.append(root)
+        found = with_inf or other
+        if not found:
+            sys.exit(f"pack360: no scan folders found under {p}")
+        log(f"found {len(found)} layer folder(s) under {p}" + (" with scan.inf" if with_inf else "") + ":")
+        for f in found:
+            log("   " + os.path.relpath(f, p))
+        out += found
+    return out
+
+
+def read_inf(path):
+    p = {}
+    with open(path, encoding="utf-8", errors="replace") as f:
+        for line in f:
+            parts = [s.strip() for s in line.split(",")]
+            if len(parts) >= 2 and parts[0] in INF_KEYS:
+                try:
+                    p[parts[0]] = int(float(parts[1]))
+                except ValueError:
+                    pass
+    missing = [k for k in INF_KEYS if k not in p]
+    if missing:
+        sys.exit(f"pack360: {path} is missing {', '.join(missing)}")
+    if p["HORIZ_FRAME_INCREMENT"] <= 0 or p["VERT_FRAME_INCREMENT"] <= 0:
+        sys.exit(f"pack360: {path}: increments must be positive")
+    return p
+
+
+class Layout:
+    """Frame grid: hframes columns x vframes rows, as in the PDE."""
+
+    def __init__(self, inf=None, nframes=None, wrap=None):
+        self.inf = inf
+        if inf:
+            # Same arithmetic as the PDE: the scanner loops with `<`, so MAX is exclusive.
+            self.hframes = (inf["MAX_HORIZ_FRAME"] - inf["MIN_HORIZ_FRAME"]) // inf["HORIZ_FRAME_INCREMENT"]
+            self.vframes = (inf["MAX_VERT_FRAME"] - inf["MIN_VERT_FRAME"]) // inf["VERT_FRAME_INCREMENT"]
+            self.h_angles = [inf["MIN_HORIZ_FRAME"] + i * inf["HORIZ_FRAME_INCREMENT"] for i in range(self.hframes)]
+            self.v_angles = [inf["MIN_VERT_FRAME"] + i * inf["VERT_FRAME_INCREMENT"] for i in range(self.vframes)]
+            span = self.hframes * inf["HORIZ_FRAME_INCREMENT"]
+            self.wrap = (span >= 360) if wrap is None else wrap
+        else:
+            self.hframes = nframes or 0
+            self.vframes = 1
+            self.wrap = True if wrap is None else wrap
+            step = 360.0 / self.hframes if self.hframes else 0
+            self.h_angles = [round(i * step, 4) for i in range(self.hframes)]
+            self.v_angles = [0]
+        if self.hframes <= 0 or self.vframes <= 0:
+            sys.exit("pack360: scan has no frames (check scan.inf)")
+
+    def set_turn(self, frames_per_turn, keep, wrap):
+        """Single-axis scans: frames_per_turn frames make 360 degrees; keep the first `keep`."""
+        self.hframes = keep
+        self.wrap = wrap
+        self.h_angles = [round(i * 360.0 / frames_per_turn, 2) for i in range(keep)]
+
+    @property
+    def count(self):
+        return self.hframes * self.vframes
+
+    def png_name(self, h, v, single_files=None):
+        if self.inf:  # Frame%03d_%03d.png  (vertical angle, horizontal angle)
+            return "Frame%03d_%03d.png" % (self.v_angles[v], self.h_angles[h])
+        return single_files[h] if single_files and h < len(single_files) else None
+
+
+def single_axis_pngs(folder):
+    """Frame0001.png ... indexed by frame number, so a missing file leaves a gap (None)
+    instead of silently shifting every later angle."""
+    rx = re.compile(r"^frame(\d+)\.png$", re.I)
+    found = {}
+    for n in os.listdir(folder):
+        m = rx.match(n)
+        if m:
+            found[int(m.group(1))] = n
+    if not found:
+        return []
+    lo, hi = min(found), max(found)
+    return [found.get(i) for i in range(lo, hi + 1)]
+
+
+def find_preview(folder):
+    """A native-size preview_WxH.* made by -rebuild wins (largest first), then preview.png/jpg.
+    Other names (e.g. Xpreview.jpg) are ignored."""
+    sized = []
+    for n in os.listdir(folder):
+        m = re.match(r"^preview_(\d+)x(\d+)\.(png|jpe?g|webp)$", n, re.I)
+        if m:
+            sized.append((int(m.group(1)) * int(m.group(2)), n))
+    if sized:
+        return os.path.join(folder, max(sized)[1])
+    for n in ("preview.png", "preview.jpg", "preview.jpeg", "preview.webp"):
+        p = os.path.join(folder, n)
+        if os.path.isfile(p):
+            return p
+    return None
+
+
+# ---------------------------------------------------------------- previews
+
+def build_preview(folder, layout, tile_w, tile_h, single_files, preview_format):
+    """Port of loadFrames() with createPreviews == true."""
+    W, H = layout.hframes * tile_w, layout.vframes * tile_h
+    sheet = Image.new("RGB", (W, H))
+    missing = []
+    last_ok = None
+    for v in range(layout.vframes):
+        for h in range(layout.hframes):
+            name = layout.png_name(h, v, single_files)
+            path = os.path.join(folder, name) if name else None
+            tile = None
+            if path and os.path.isfile(path):
+                try:
+                    with Image.open(path) as im:
+                        tile = im.convert("RGB").resize((tile_w, tile_h), Image.LANCZOS)
+                except Exception as e:  # unreadable file
+                    log(f"cannot read {path}: {e}")
+            if tile is None:
+                missing.append(name or f"h={h} v={v}")
+                tile = last_ok  # nearest earlier frame; the PDE left these blank
+            if tile is not None:
+                sheet.paste(tile, (h * tile_w, v * tile_h))
+                last_ok = tile
+        print(f"\r  preview row {v + 1}/{layout.vframes}", end="", file=sys.stderr)
+    print(file=sys.stderr)
+    if len(missing) == layout.count:
+        sys.exit(f"pack360: no frame PNGs found in {folder}")
+    if missing:
+        log(f"{folder}: {len(missing)} frame(s) missing, filled from neighbors: "
+            + ", ".join(missing[:5]) + (" ..." if len(missing) > 5 else ""))
+
+    fmt = preview_format
+    if fmt == "auto":
+        fmt = "jpg" if max(W, H) <= JPEG_MAX_SIDE else "png"
+    if fmt == "jpg" and max(W, H) > JPEG_MAX_SIDE:
+        log(f"preview is {W}x{H}, over the JPEG limit of {JPEG_MAX_SIDE}px; saving PNG instead")
+        fmt = "png"
+    out = os.path.join(folder, "preview." + fmt)
+    if find_preview(folder):  # -rebuild: never overwrite the preview the Processing viewer reads
+        out = os.path.join(folder, f"preview_{tile_w}x{tile_h}." + fmt)
+    try:
+        if fmt == "jpg":
+            sheet.save(out, "JPEG", quality=95, subsampling=0)
+        else:
+            sheet.save(out, "PNG", compress_level=6)
+        log(f"saved {out} ({W}x{H})")
+    except OSError as e:
+        log(f"could not save {out} ({e}); continuing without caching it")
+    return sheet
+
+
+def load_layer(folder, inf, args):
+    """Returns (layout, sheet, tile_w, tile_h) for one layer folder."""
+    single_files = None if inf else single_axis_pngs(folder)
+    preview = None if args.rebuild else find_preview(folder)
+    tile_w, tile_h = args.tile or (0, 0)
+
+    if preview:
+        sheet = Image.open(preview).convert("RGB")
+        W, H = sheet.size
+        if inf:
+            layout = Layout(inf, wrap=args.wrap)
+        else:
+            # Single row of tiles: frame count from -frames, else the PNGs, else the -tile aspect.
+            if args.frames:
+                n = args.frames
+            elif single_files:
+                n = len(single_files)
+            else:
+                aspect = (tile_w / tile_h) if args.tile else 16 / 9
+                n = max(1, round(W / (H * aspect)))
+                log(f"warning: {preview} has no PNGs next to it; guessing {n} frames from a "
+                    f"{aspect:.2f} tile aspect. Pass -frames N if that is wrong.")
+            layout = Layout(None, nframes=n, wrap=args.wrap)
+        tw, th = W // layout.hframes, H // layout.vframes
+        if tw * layout.hframes != W or th * layout.vframes != H:
+            log(f"warning: {preview} is {W}x{H}, not an exact {layout.hframes}x{layout.vframes} grid; "
+                f"using {tw}x{th} tiles")
+        log(f"{folder}: using {os.path.basename(preview)} ({W}x{H}, {layout.hframes}x{layout.vframes} tiles of {tw}x{th})")
+        return layout, sheet, tw, th
+
+    if inf:
+        layout = Layout(inf, wrap=args.wrap)
+        probe = os.path.join(folder, layout.png_name(layout.hframes // 2, layout.vframes // 2))
+    else:
+        if not single_files:
+            sys.exit(f"pack360: {folder} has no preview image and no Frame####.png files")
+        layout = Layout(None, nframes=len(single_files), wrap=args.wrap)
+        probe = os.path.join(folder, single_files[0])
+    if not args.tile:  # native size by default
+        if not os.path.isfile(probe):
+            cands = [n for n in os.listdir(folder) if n.lower().endswith(".png") and n.lower().startswith("frame")]
+            probe = os.path.join(folder, cands[0]) if cands else probe
+        with Image.open(probe) as im:
+            tile_w, tile_h = im.size
+    log(f"{folder}: building preview from PNGs ({layout.hframes}x{layout.vframes} tiles of {tile_w}x{tile_h})")
+    sheet = build_preview(folder, layout, tile_w, tile_h, single_files, args.preview_format)
+    return layout, sheet, tile_w, tile_h
+
+
+def tiles(sheet, layout, tw, th):
+    """Frames in row-major order (vertical outer, horizontal inner)."""
+    for v in range(layout.vframes):
+        for h in range(layout.hframes):
+            yield sheet.crop((h * tw, v * th, (h + 1) * tw, (v + 1) * th))
+
+
+# ---------------------------------------------------------------- angle detection
+
+def detect_turn(frames):
+    """Find how many frames make one full 360 degree turn of a single-axis scan, from image
+    similarity alone. Returns (frames_per_turn as a float, frames to keep, how) or None.
+
+    * Overshoot: if the scan went past 360, frame i matches frame i+P for every i. The
+      smallest such P is one turn; the repeated frames after it are dropped.
+    * Short of (or exactly) 360: the last frame is compared with the first, and the gap is
+      measured in steps using how fast similarity falls off between neighboring frames.
+    """
+    try:
+        import numpy as np
+    except ImportError:
+        log("numpy not installed; skipping angle detection (pip install numpy)")
+        return None
+    n = len(frames)
+    if n < 8:
+        return None
+    th = []
+    for t in frames:
+        w = 96
+        h = max(8, round(w * t.height / t.width))
+        a = np.asarray(t.convert("L").resize((w, h), Image.BILINEAR), dtype=np.float32)
+        a -= a.mean()                       # ignore exposure drift
+        a /= a.std() + 1e-6
+        th.append(a.ravel())
+    f = np.stack(th)
+
+    def offset_dist(k):                     # mean distance between frames k apart
+        return float(np.mean(np.sqrt(((f[:n - k] - f[k:]) ** 2).mean(1))))
+
+    kmax = min(n - 1, 24)
+    curve = [0.0] + [offset_dist(k) for k in range(1, kmax + 1)]
+    step = curve[1]
+
+    # 1) overshoot past 360
+    lo, hi = max(8, n // 4), n - 3
+    if hi > lo:
+        D = {P: offset_dist(P) for P in range(lo - 1, hi + 2) if 0 < P < n}
+        cand = {P: v for P, v in D.items() if lo <= P <= hi}
+        dmin = min(cand.values())
+        if dmin <= 2.0 * step:
+            P = min(p for p, v in cand.items() if v <= 1.15 * dmin and
+                    v <= D.get(p - 1, 1e9) and v <= D.get(p + 1, 1e9))
+            a_, b_, c_ = D.get(P - 1, D[P]), D[P], D.get(P + 1, D[P])
+            den = max(a_, c_) - b_
+            frac = 0.5 * (a_ - c_) / den if den > 1e-9 else 0.0
+            per = P + max(-0.5, min(0.5, frac))
+            return per, min(n, int(round(per))), f"scan overshoots 360 degrees; frame {P + 1} repeats frame 1"
+
+    # 2) last frame against the first
+    g = float(np.sqrt(((f[-1] - f[0]) ** 2).mean()))
+    for k in range(1, kmax + 1):
+        if curve[k] >= g:
+            gap = (k - 1) + (g - curve[k - 1]) / max(curve[k] - curve[k - 1], 1e-9)
+            if gap < 0.5:   # last frame is (nearly) the first again: drop the duplicate
+                return float(n - 1), n - 1, "last frame repeats the first; dropped it"
+            return (n - 1) + gap, n, f"scan stops {gap:.1f} steps short of 360 degrees"
+    return None
+
+
+# ---------------------------------------------------------------- encoders
+
+def encode_images(frames, fmt, quality):
+    out = []
+    for t in frames:
+        b = io.BytesIO()
+        if fmt == "jpg":
+            t.save(b, "JPEG", quality=quality, subsampling=0 if quality >= 95 else 2)
+        else:
+            t.save(b, "WEBP", quality=quality, method=6)
+        out.append(base64.b64encode(b.getvalue()).decode("ascii"))
+    return {"images": out}
+
+
+def h264_codec_string(data):
+    i = 0
+    while True:
+        i = data.find(b"\x00\x00\x01", i)
+        if i < 0 or i + 6 > len(data):
+            return "avc1.64001f"
+        if data[i + 3] & 0x1F == 7:  # SPS
+            return "avc1.%02x%02x%02x" % (data[i + 4], data[i + 5], data[i + 6])
+        i += 3
+
+
+def encode_h264(frames, tw, th, crf, gop):
+    import av  # PyAV
+    ew, eh = tw + (tw & 1), th + (th & 1)  # 4:2:0 needs even sizes
+    buf = io.BytesIO()
+    out = av.open(buf, "w", format="h264")
+    st = out.add_stream("libx264", rate=30)
+    cc = st.codec_context
+    cc.width, cc.height, cc.pix_fmt = ew, eh, "yuv420p"
+    cc.options = {
+        "crf": str(crf), "preset": "veryslow", "g": str(gop), "keyint_min": str(gop),
+        "sc_threshold": "0", "bf": "0", "profile": "high",
+        "x264-params": "repeat-headers=1:colorprim=bt709:transfer=bt709:colormatrix=bt709",
+    }
+    chunks, keys = [], []
+
+    def take(packets):
+        for p in packets:
+            chunks.append(bytes(p))
+            keys.append(1 if p.is_keyframe else 0)
+
+    for t in frames:
+        if (ew, eh) != (tw, th):
+            pad = Image.new("RGB", (ew, eh))
+            pad.paste(t, (0, 0))
+            t = pad
+        vf = av.VideoFrame.from_image(t).reformat(format="yuv420p", dst_colorspace="ITU709")
+        take(st.encode(vf))
+    take(st.encode())
+    out.close()
+    blob = b"".join(chunks)
+    offsets = [0]
+    for c in chunks:
+        offsets.append(offsets[-1] + len(c))
+    return {
+        "codec": h264_codec_string(blob), "codedWidth": ew, "codedHeight": eh,
+        "keys": keys, "offsets": offsets, "data": base64.b64encode(blob).decode("ascii"),
+    }
+
+
+# ---------------------------------------------------------------- main
+
+def parse_args(argv):
+    ap = argparse.ArgumentParser(
+        prog="pack360.py",
+        description="Package specimen scan folders (one per layer) into a single HTML5 viewer.")
+    ap.add_argument("layers", nargs="+", help="layer folders, in display order, or a parent folder to "
+                                              "search for subfolders containing scan.inf")
+    ap.add_argument("-inf_location", default=None, help="folder containing scan.inf, or the file itself "
+                    "(default: the first layer's scan.inf, then ./scan.inf)")
+    ap.add_argument("-out", default="3dviewer.html", help="output HTML file (default: 3dviewer.html)")
+    ap.add_argument("-codec", choices=("webp", "jpg", "h264"), default="webp")
+    ap.add_argument("-quality", type=int, default=None,
+                    help="h264: CRF, lower is better (default 12). jpg/webp: 1-100 (default 90)")
+    ap.add_argument("-gop", type=int, default=0, help="h264 keyframe interval (default: one row, max 32)")
+    ap.add_argument("-labels", default=None, help="comma-separated layer names (default: folder names)")
+    ap.add_argument("-title", default=None, help="page title")
+    ap.add_argument("-tile", default=None, help="tile size when building a preview, WxH "
+                                                "(default: native PNG size; 320x180 matches the 2018 viewer)")
+    ap.add_argument("-rebuild", action="store_true", help="rebuild the preview from the PNGs even if one exists "
+                    "(saved as preview_WxH.jpg/png; the existing preview is left untouched)")
+    ap.add_argument("-frames", type=int, default=0,
+                    help="single-axis scans with only a preview image: number of frames in it")
+    ap.add_argument("-frames360", type=float, default=0,
+                    help="single-axis scans: frames per full turn, skipping angle detection")
+    ap.add_argument("-noautoangle", action="store_true", help="single-axis scans: don't detect the angles; "
+                                                               "assume the frames span exactly 360 degrees")
+    ap.add_argument("-stereo_deg", type=float, default=4.0,
+                    help="VR: angle between the left- and right-eye photos (default 4; negative swaps)")
+    ap.add_argument("-reverse", action="store_true", help="reverse the horizontal drag/arrow direction")
+    ap.add_argument("-reverse_v", action="store_true", help="reverse the vertical drag/arrow direction")
+    ap.add_argument("-preview_format", choices=("auto", "jpg", "png"), default="auto",
+                    help="format of a newly built preview (auto: jpg unless over the JPEG size limit)")
+    w = ap.add_mutually_exclusive_group()
+    w.add_argument("-wrap", dest="wrap", action="store_true", default=None,
+                   help="horizontal axis wraps around (default: on for 360 scans)")
+    w.add_argument("-nowrap", dest="wrap", action="store_false")
+    a = ap.parse_args(argv)
+    if a.tile:
+        try:
+            tw, th = (int(x) for x in a.tile.lower().split("x"))
+        except ValueError:
+            ap.error("-tile must look like 320x180")
+        a.tile = (tw, th)
+    for f in a.layers:
+        if not os.path.isdir(f):
+            ap.error(f"not a folder: {f}")
+    return a
+
+
+def main(argv=None):
+    args = parse_args(argv if argv is not None else sys.argv[1:])
+
+    args.layers = expand_layers(args.layers)
+    inf_path = find_inf(args.inf_location, args.layers)
+    inf = read_inf(inf_path) if inf_path else None
+    if inf:
+        log(f"scan layout from {inf_path}")
+        for L in args.layers:  # the PDE requires every layer to share one scan.inf
+            own = os.path.join(L, "scan.inf")
+            if os.path.isfile(own) and os.path.abspath(own) != os.path.abspath(inf_path) and read_inf(own) != inf:
+                log(f"warning: {own} differs from {inf_path}; using {inf_path} for all layers")
+    else:
+        log("no scan.inf found: assuming a single-axis 360 degree sweep of Frame####.png")
+
+    if args.codec == "h264":
+        try:
+            import av  # noqa: F401
+        except ImportError:
+            sys.exit("pack360: -codec h264 needs PyAV:  pip install av   (or use -codec jpg)")
+
+    labels = [s.strip() for s in args.labels.split(",")] if args.labels else []
+    loaded, ref = [], None
+    for folder in args.layers:
+        layout, sheet, tw, th = load_layer(folder, inf, args)
+        key = (layout.hframes, layout.vframes, tw, th)
+        if ref is None:
+            ref = (key, layout)
+        elif key != ref[0]:
+            sys.exit(f"pack360: {folder} is {key[0]}x{key[1]} frames of {key[2]}x{key[3]}, "
+                     f"but the first layer is {ref[0][0]}x{ref[0][1]} of {ref[0][2]}x{ref[0][3]}. "
+                     "All layers must match.")
+        loaded.append((folder, list(tiles(sheet, layout, tw, th))))
+        del sheet
+
+    (hf, vf, tw, th), layout = ref
+    if not inf:  # single-axis: work out the angles
+        n = hf
+        if args.frames360:
+            per = args.frames360
+            res = (per, min(n, int(round(per))), "from -frames360")
+        elif args.noautoangle:
+            res = (float(n), n, "assumed (-noautoangle)")
+        else:
+            res = detect_turn(loaded[0][1])
+        if res:
+            per, keep, how = res
+            layout.set_turn(per, keep, True if args.wrap is None else args.wrap)
+            log(f"angles: {per:.2f} frames per 360 degrees = {360 / per:.3f} deg/frame ({how}); "
+                f"using {keep} of {n} frames")
+        else:
+            layout.set_turn(float(n), n, False if args.wrap is None else args.wrap)
+            log("angles: could not find a full turn in the images; showing the frames as "
+                f"{360 / n:.3f} deg/frame without wrap-around (use -frames360 or -wrap to override)")
+        hf = layout.hframes
+        loaded = [(fo, fr[:hf]) for fo, fr in loaded]
+
+    layers_out = []
+    for i, (folder, frames) in enumerate(loaded):
+        name = labels[i] if i < len(labels) and labels[i] else os.path.basename(os.path.normpath(folder))
+        log(f"encoding layer '{name}' ({len(frames)} frames of {tw}x{th}, {args.codec})")
+        if args.codec == "h264":
+            gop = args.gop or min(hf, 32)
+            enc = encode_h264(frames, tw, th, args.quality if args.quality is not None else 12, gop)
+            enc["gop"] = gop
+        else:
+            enc = encode_images(frames, args.codec, args.quality if args.quality is not None else 90)
+        enc["name"] = name
+        layers_out.append(enc)
+
+    title = args.title or os.path.splitext(os.path.basename(args.out))[0]
+    manifest = {
+        "title": title, "codec": args.codec, "mime": {"jpg": "image/jpeg", "webp": "image/webp"}.get(args.codec),
+        "hframes": hf, "vframes": vf, "width": tw, "height": th, "wrap": layout.wrap,
+        "reverse": args.reverse, "reverseV": args.reverse_v, "stereoDeg": args.stereo_deg,
+        "hAngles": layout.h_angles, "vAngles": layout.v_angles, "layers": layers_out,
+    }
+    payload = json.dumps(manifest, separators=(",", ":")).replace("</", "<\\/")
+    html = VIEWER_HTML.replace("__TITLE__", _html_escape(title)).replace("__DATA__", payload)
+    with open(args.out, "w", encoding="utf-8") as f:
+        f.write(html)
+    log(f"wrote {args.out} ({os.path.getsize(args.out) / 1e6:.2f} MB, {len(layers_out)} layer(s), "
+        f"{hf}x{vf} frames of {tw}x{th})")
+
+
+def _html_escape(s):
+    return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+
+# ---------------------------------------------------------------- viewer
+
+VIEWER_HTML = r"""<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>__TITLE__</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #111; color: #eee;
+    font: 14px/1.3 system-ui, -apple-system, "Segoe UI", sans-serif; overflow: hidden; }
+  #stage { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center;
+    touch-action: none; cursor: grab; user-select: none; -webkit-user-select: none; }
+  #stage.dragging { cursor: grabbing; }
+  canvas { display: block; max-width: 100%; max-height: 100%; }
+  #layers { position: fixed; top: 10px; right: 10px; display: flex; flex-direction: column; gap: 6px; }
+  #layers button { font: inherit; color: #eee; background: rgba(60,60,60,.55); border: 1px solid #777;
+    border-radius: 6px; padding: 7px 12px; min-width: 96px; text-align: left; cursor: pointer; }
+  #layers button.on { border: 2px solid #e33; background: rgba(160,20,20,.35); }
+  #hud { position: fixed; left: 10px; bottom: 10px; font: 12px ui-monospace, Menlo, Consolas, monospace;
+    color: #bbb; background: rgba(0,0,0,.45); padding: 4px 8px; border-radius: 4px; pointer-events: none; }
+  #vr { position: fixed; right: 10px; bottom: 10px; display: none; font: 600 16px system-ui, sans-serif;
+    color: #fff; background: #2a6df4; border: 0; border-radius: 8px; padding: 12px 20px; cursor: pointer; }
+  #msg { position: fixed; left: 50%; top: 50%; transform: translate(-50%,-50%); max-width: 80%;
+    text-align: center; color: #ccc; }
+</style>
+</head>
+<body>
+<div id="stage"><canvas id="view"></canvas></div>
+<div id="layers"></div>
+<div id="hud"></div>
+<div id="msg">Loading…</div>
+<button id="vr">Enter VR</button>
+<script type="application/json" id="scan">__DATA__</script>
+<script>
+"use strict";
+const S = JSON.parse(document.getElementById("scan").textContent);
+const H = S.hframes, V = S.vframes, N = H * V;
+const canvas = document.getElementById("view"), ctx = canvas.getContext("2d");
+const hud = document.getElementById("hud"), msg = document.getElementById("msg");
+const stage = document.getElementById("stage");
+const state = { layer: 0, h: Math.floor(H / 2), v: Math.floor(V / 2) };
+let shown = null;               // ImageBitmap currently on the canvas
+window.viewerStatus = "loading"; // read by tests
+
+function b64bytes(s) {
+  const bin = atob(s), u = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
+  return u;
+}
+
+// ---- frame cache (LRU of decoded ImageBitmaps, shared by all layers)
+const MAX_CACHE = Math.max(64, Math.min(4000, Math.floor(300e6 / (S.width * S.height * 4))));
+const cache = new Map();
+function cacheGet(k) { const b = cache.get(k); if (b) { cache.delete(k); cache.set(k, b); } return b; }
+function cachePut(k, b) {
+  if (cache.has(k)) cache.get(k).close();
+  cache.set(k, b);
+  while (cache.size > MAX_CACHE) {
+    const [ok, ob] = cache.entries().next().value;
+    if (ob === shown) { cache.delete(ok); cache.set(ok, ob); if (cache.size <= MAX_CACHE + 1) break; continue; }
+    ob.close(); cache.delete(ok);
+  }
+}
+
+// ---- sources: per-frame images or an H.264 stream decoded with WebCodecs
+function imageSource(L, li) {
+  const pending = new Map();
+  return {
+    get(i) {
+      const k = li * N + i, hit = cacheGet(k);
+      if (hit) return Promise.resolve(hit);
+      if (pending.has(i)) return pending.get(i);
+      const p = createImageBitmap(new Blob([b64bytes(L.images[i])], { type: S.mime }))
+        .then(b => { cachePut(k, b); pending.delete(i); return b; });
+      pending.set(i, p);
+      return p;
+    }
+  };
+}
+
+function h264Source(L, li) {
+  const data = b64bytes(L.data), off = L.offsets, keys = L.keys;
+  const gopStart = new Int32Array(N);
+  for (let i = 0, k = 0; i < N; i++) { if (keys[i]) k = i; gopStart[i] = k; }
+  const gopEnd = s => { let e = s + 1; while (e < N && !keys[e]) e++; return e; };
+  const pendingGop = new Map();
+  let chain = Promise.resolve(), dec = null, outs = [];
+  function decoder() {
+    if (dec && dec.state === "configured") return dec;
+    dec = new VideoDecoder({
+      output: f => outs.push(f),
+      error: e => { console.error(e); setMsg("Video decode error: " + e.message); }
+    });
+    dec.configure({ codec: L.codec, codedWidth: L.codedWidth, codedHeight: L.codedHeight,
+                    optimizeForLatency: true });
+    return dec;
+  }
+  function decodeGop(s) {
+    if (pendingGop.has(s)) return pendingGop.get(s);
+    const p = chain = chain.then(async () => {
+      const e = gopEnd(s), d = decoder();
+      outs = [];
+      for (let i = s; i < e; i++)
+        d.decode(new EncodedVideoChunk({ type: keys[i] ? "key" : "delta", timestamp: i,
+                                         data: data.subarray(off[i], off[i + 1]) }));
+      await d.flush();
+      const frames = outs; outs = [];
+      for (const f of frames) {
+        const i = f.timestamp;
+        const b = await createImageBitmap(f, 0, 0, S.width, S.height);
+        f.close();
+        cachePut(li * N + i, b);
+      }
+    }).catch(e => { console.error(e); }).finally(() => pendingGop.delete(s));
+    pendingGop.set(s, p);
+    return p;
+  }
+  return {
+    async get(i) {
+      const k = li * N + i;
+      let b = cacheGet(k);
+      if (b) return b;
+      await decodeGop(gopStart[i]);
+      return cacheGet(k);
+    }
+  };
+}
+
+// ---- drawing
+function fit() {
+  const dpr = window.devicePixelRatio || 1;
+  const sc = Math.min(window.innerWidth / S.width, window.innerHeight / S.height);
+  const cw = Math.max(1, Math.round(S.width * sc)), ch = Math.max(1, Math.round(S.height * sc));
+  canvas.style.width = cw + "px"; canvas.style.height = ch + "px";
+  canvas.width = Math.round(cw * dpr); canvas.height = Math.round(ch * dpr);
+  ctx.imageSmoothingQuality = "high";
+  if (shown) ctx.drawImage(shown, 0, 0, canvas.width, canvas.height);
+}
+let want = 0;
+async function show() {
+  const tok = ++want, { layer, h, v } = state, idx = v * H + h;
+  hud.textContent = `${S.layers[layer].name}   h ${(+S.hAngles[h]).toFixed(1)}°` + (V > 1 ? `   v ${S.vAngles[v]}°` : "")
+                  + `   [${h + 1}/${H}${V > 1 ? `, ${v + 1}/${V}` : ""}]`;
+  const b = await sources[layer].get(idx);
+  if (tok !== want || !b) return;
+  shown = b;
+  ctx.drawImage(b, 0, 0, canvas.width, canvas.height);
+  if (window.viewerStatus !== "ready") { window.viewerStatus = document.body.dataset.status = "ready"; msg.style.display = "none"; }
+  writeHash();
+  prefetch(layer, h, v);
+}
+let pfTimer = 0;
+function prefetch(layer, h, v) {
+  clearTimeout(pfTimer);
+  pfTimer = setTimeout(() => {
+    const idx = v * H + h;
+    S.layers.forEach((_, l) => { if (l !== layer) sources[l].get(idx); });  // instant layer switching
+    const near = [[h + 1, v], [h - 1, v], [h + 8, v], [h - 8, v], [h, v + 1], [h, v - 1]];
+    for (const [hh, vv] of near) {
+      const hx = S.wrap ? ((hh % H) + H) % H : hh;
+      if (hx >= 0 && hx < H && vv >= 0 && vv < V) sources[layer].get(vv * H + hx);
+    }
+  }, 120);
+}
+function setMsg(t) { msg.textContent = t; msg.style.display = "block"; window.viewerStatus = document.body.dataset.status = "error: " + t; }
+
+// ---- state changes
+function setH(h) { state.h = S.wrap ? ((h % H) + H) % H : Math.max(0, Math.min(H - 1, h)); }
+function setV(v) { state.v = Math.max(0, Math.min(V - 1, v)); }
+function setLayer(l) {
+  if (l < 0 || l >= S.layers.length) return;
+  state.layer = l;
+  [...document.querySelectorAll("#layers button")].forEach((b, i) => b.classList.toggle("on", i === l));
+  show();
+}
+function writeHash() {
+  const s = `#l=${state.layer}&h=${state.h}&v=${state.v}`;
+  if (location.hash !== s) history.replaceState(null, "", s);
+}
+function readHash() {
+  const p = new URLSearchParams(location.hash.slice(1));
+  if (p.has("h")) setH(+p.get("h") | 0);
+  if (p.has("v")) setV(+p.get("v") | 0);
+  if (p.has("l")) state.layer = Math.max(0, Math.min(S.layers.length - 1, +p.get("l") | 0));
+}
+
+// ---- input: drag (mouse, touch, pen), arrow keys, number keys
+// Dragging across the whole picture sweeps the whole axis, as in the 2018 viewer,
+// but relative to where the drag starts so the view never jumps.
+let drag = null;
+const HS = S.reverse ? -1 : 1, VS = S.reverseV ? -1 : 1;
+stage.addEventListener("pointerdown", e => {
+  if (e.button !== 0) return;
+  stage.setPointerCapture(e.pointerId);
+  stage.classList.add("dragging");
+  drag = { x: e.clientX, y: e.clientY, h: state.h, v: state.v };
+});
+stage.addEventListener("pointermove", e => {
+  if (!drag) return;
+  const r = canvas.getBoundingClientRect();
+  const dh = Math.round((e.clientX - drag.x) / r.width * H) * HS;
+  const dv = Math.round((e.clientY - drag.y) / r.height * V) * VS;
+  const oh = state.h, ov = state.v;
+  setH(drag.h + dh); setV(drag.v + dv);
+  if (oh !== state.h || ov !== state.v) show();
+});
+const endDrag = () => { drag = null; stage.classList.remove("dragging"); };
+stage.addEventListener("pointerup", endDrag);
+stage.addEventListener("pointercancel", endDrag);
+window.addEventListener("keydown", e => {
+  if (e.key >= "1" && e.key <= "9") { setLayer(+e.key - 1); return; }
+  if (e.key === "0") { setLayer(0); return; }
+  const step = e.shiftKey ? 5 : 1;
+  if (e.key === "ArrowRight") setH(state.h + step * HS);
+  else if (e.key === "ArrowLeft") setH(state.h - step * HS);
+  else if (e.key === "ArrowUp") setV(state.v + step * VS);     // same direction as the PDE
+  else if (e.key === "ArrowDown") setV(state.v - step * VS);
+  else return;
+  e.preventDefault(); show();
+});
+window.addEventListener("resize", fit);
+
+// ---- WebXR stereo turntable: each eye sees a real photo a few degrees apart
+const vrBtn = document.getElementById("vr");
+const STEP_DEG = H > 1 ? Math.abs(S.hAngles[1] - S.hAngles[0]) || 360 / H : 360;
+const STEREO = (S.stereoDeg < 0 ? -1 : 1) * Math.max(1, Math.round(Math.abs(S.stereoDeg || 4) / STEP_DEG));
+let xr = null;   // active VR state
+
+function eyeFrames() {
+  // left eye at h, right eye STEREO frames along the sweep (B/Y swaps them)
+  let l = state.h, r;
+  if (S.wrap) r = ((l + STEREO) % H + H) % H;
+  else {
+    l = Math.max(Math.max(0, -STEREO), Math.min(l, H - 1 - Math.max(0, STEREO)));
+    l = Math.max(0, Math.min(H - 1, l));
+    r = Math.max(0, Math.min(H - 1, l + STEREO));
+  }
+  return xr && xr.swap ? [r, l] : [l, r];
+}
+
+function vrInit(session) {
+  const c = document.createElement("canvas");
+  const gl = c.getContext("webgl2", { xrCompatible: true, antialias: true }) ||
+             c.getContext("webgl", { xrCompatible: true, antialias: true });
+  const vs = `attribute vec3 p; attribute vec2 t; uniform mat4 P, V; varying vec2 uv;
+              void main(){ uv=t; gl_Position=P*V*vec4(p,1.0); }`;
+  const fs = `precision mediump float; varying vec2 uv; uniform sampler2D tex;
+              void main(){ gl_FragColor=texture2D(tex,uv); }`;
+  const sh = (type, src) => { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
+    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s)); return s; };
+  const prog = gl.createProgram();
+  gl.attachShader(prog, sh(gl.VERTEX_SHADER, vs)); gl.attachShader(prog, sh(gl.FRAGMENT_SHADER, fs));
+  gl.linkProgram(prog);
+  const quad = (cx, cy, cz, w, h) => {   // two triangles facing +z, world coordinates
+    const x0 = cx - w / 2, x1 = cx + w / 2, y0 = cy - h / 2, y1 = cy + h / 2;
+    const b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([
+      x0, y0, cz, 0, 1,  x1, y0, cz, 1, 1,  x1, y1, cz, 1, 0,
+      x0, y0, cz, 0, 1,  x1, y1, cz, 1, 0,  x0, y1, cz, 0, 0]), gl.STATIC_DRAW);
+    return b;
+  };
+  const tex = () => { const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([30, 30, 30, 255]));
+    return t; };
+  // photo plane: 0.8 m tall (wider scans keep their aspect), 1.2 m in front
+  const ph = 0.8, pw = ph * S.width / S.height, eyeY = 1.45, dist = -1.2;
+  const label = document.createElement("canvas"); label.width = 1024; label.height = 96;
+  xr = {
+    session, gl, prog, swap: false,
+    photo: quad(0, eyeY, dist, pw, ph),
+    labelQuad: quad(0, eyeY - ph / 2 - 0.07, dist, 0.75, 0.07),
+    tex: [tex(), tex()], shownIdx: [-1, -1], want: [-1, -1],
+    labelTex: tex(), labelCanvas: label, labelText: "",
+    refSpace: null, floorOffset: 0, drag: null, stickAcc: [0, 0], buttons: new Map(),
+    loc: { p: gl.getAttribLocation(prog, "p"), t: gl.getAttribLocation(prog, "t"),
+           P: gl.getUniformLocation(prog, "P"), V: gl.getUniformLocation(prog, "V"),
+           tex: gl.getUniformLocation(prog, "tex") }
+  };
+  session.updateRenderState({ baseLayer: new XRWebGLLayer(session, gl) });
+  return gl;
+}
+
+function vrUpload(eye, idx) {          // fetch the decoded frame and put it on that eye's texture
+  if (xr.want[eye] === idx) return;
+  xr.want[eye] = idx;
+  const li = state.layer;
+  sources[li].get(state.v * H + idx).then(b => {
+    if (!xr || !b || xr.want[eye] !== idx) return;
+    const gl = xr.gl;
+    gl.bindTexture(gl.TEXTURE_2D, xr.tex[eye]);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, b);
+    xr.shownIdx[eye] = idx;
+  });
+}
+
+function vrLabel() {
+  const t = `${S.layers[state.layer].name}   ${(+S.hAngles[state.h]).toFixed(1)}°` +
+            (V > 1 ? `   v ${S.vAngles[state.v]}°` : "") + (xr.swap ? "   (eyes swapped)" : "");
+  if (t === xr.labelText) return;
+  xr.labelText = t;
+  const c = xr.labelCanvas, g = c.getContext("2d");
+  g.fillStyle = "#222"; g.fillRect(0, 0, c.width, c.height);
+  g.fillStyle = "#eee"; g.font = "48px system-ui, sans-serif"; g.textAlign = "center"; g.textBaseline = "middle";
+  g.fillText(t, c.width / 2, c.height / 2);
+  const gl = xr.gl; gl.bindTexture(gl.TEXTURE_2D, xr.labelTex);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, c);
+}
+
+function vrNextLayer() {
+  if (S.layers.length < 2) return;
+  setLayer((state.layer + 1) % S.layers.length);
+  xr.want = [-1, -1];
+}
+
+function vrInput(frame, dt) {
+  const ref = xr.refSpace;
+  for (const src of xr.session.inputSources) {
+    // thumbstick: x rotates (about 90 deg/s at full tilt), y tilts for 2-axis scans
+    const gp = src.gamepad;
+    if (gp) {
+      const ax = gp.axes.length >= 4 ? [gp.axes[2], gp.axes[3]] : [gp.axes[0] || 0, gp.axes[1] || 0];
+      if (Math.abs(ax[0]) > 0.15) {
+        xr.stickAcc[0] += ax[0] * dt * 90 / STEP_DEG * HS;
+        const n = Math.trunc(xr.stickAcc[0]);
+        if (n) { setH(state.h + n); xr.stickAcc[0] -= n; }
+      }
+      if (V > 1 && Math.abs(ax[1]) > 0.15) {
+        xr.stickAcc[1] += -ax[1] * dt * 8 * VS;
+        const n = Math.trunc(xr.stickAcc[1]);
+        if (n) { setV(state.v + n); xr.stickAcc[1] -= n; xr.want = [-1, -1]; }
+      }
+      // A / X = next layer, B / Y = swap eyes (if depth looks inside-out)
+      const press = (i, fn) => { const b = gp.buttons[i], k = src.handedness + i, was = xr.buttons.get(k);
+        const now = !!(b && b.pressed); if (now && !was) fn(); xr.buttons.set(k, now); };
+      press(4, vrNextLayer);
+      press(5, () => { xr.swap = !xr.swap; xr.want = [-1, -1]; });
+    }
+  }
+  // grab (squeeze) or pinch/trigger and move sideways: half a metre = one full sweep
+  if (xr.drag) {
+    const pose = frame.getPose(xr.drag.space, ref);
+    if (pose) {
+      const p = pose.transform.position;
+      const dx = p.x - xr.drag.x, dy = p.y - xr.drag.y;
+      if (Math.abs(dx) > 0.01 || Math.abs(dy) > 0.01) xr.drag.moved = true;
+      setH(xr.drag.h + Math.round(dx / 0.5 * H) * HS);
+      if (V > 1) setV(xr.drag.v - Math.round(dy / 0.5 * V) * VS);
+    }
+  }
+}
+
+function vrStartDrag(e) {
+  const space = e.inputSource.gripSpace || e.inputSource.targetRaySpace;
+  const pose = e.frame.getPose(space, xr.refSpace);
+  if (!pose) return;
+  const p = pose.transform.position;
+  xr.drag = { space, x: p.x, y: p.y, h: state.h, v: state.v, t: performance.now(), moved: false, src: e.inputSource };
+}
+function vrEndDrag(e, isSelect) {
+  if (!xr.drag || xr.drag.src !== e.inputSource) return;
+  const tap = !xr.drag.moved && performance.now() - xr.drag.t < 350;
+  xr.drag = null;
+  if (tap && isSelect) vrNextLayer();     // quick trigger / pinch tap = next layer
+}
+
+let lastT = 0;
+function vrFrame(t, frame) {
+  const s = frame.session; s.requestAnimationFrame(vrFrame);
+  const dt = lastT ? Math.min(0.1, (t - lastT) / 1000) : 0; lastT = t;
+  vrInput(frame, dt);
+  const [l, r] = eyeFrames();
+  vrUpload(0, l); vrUpload(1, r);
+  vrLabel();
+  const pose = frame.getViewerPose(xr.refSpace);
+  if (!pose) return;
+  const gl = xr.gl, layer = s.renderState.baseLayer, L = xr.loc;
+  gl.bindFramebuffer(gl.FRAMEBUFFER, layer.framebuffer);
+  gl.clearColor(0.09, 0.09, 0.1, 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+  gl.useProgram(xr.prog); gl.uniform1i(L.tex, 0); gl.activeTexture(gl.TEXTURE0);
+  const draw = (buf, texture) => {
+    gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+    gl.enableVertexAttribArray(L.p); gl.vertexAttribPointer(L.p, 3, gl.FLOAT, false, 20, 0);
+    gl.enableVertexAttribArray(L.t); gl.vertexAttribPointer(L.t, 2, gl.FLOAT, false, 20, 12);
+    gl.bindTexture(gl.TEXTURE_2D, texture); gl.drawArrays(gl.TRIANGLES, 0, 6);
+  };
+  pose.views.forEach((view, i) => {
+    const vp = layer.getViewport(view);
+    gl.viewport(vp.x, vp.y, vp.width, vp.height);
+    gl.uniformMatrix4fv(L.P, false, view.projectionMatrix);
+    gl.uniformMatrix4fv(L.V, false, view.transform.inverse.matrix);
+    const eye = view.eye === "right" ? 1 : view.eye === "left" ? 0 : Math.min(i, 1);
+    draw(xr.photo, xr.tex[eye]);
+    draw(xr.labelQuad, xr.labelTex);
+  });
+  window.vrFrames = (window.vrFrames || 0) + 1;   // read by tests
+}
+
+async function enterVR() {
+  if (xr) { xr.session.end(); return; }
+  const session = await navigator.xr.requestSession("immersive-vr", { optionalFeatures: ["local-floor", "hand-tracking"] });
+  vrInit(session);
+  try { xr.refSpace = await session.requestReferenceSpace("local-floor"); }
+  catch (e) {  // no floor: put the eye-height origin at 1.45 m below the head
+    xr.refSpace = (await session.requestReferenceSpace("local"))
+      .getOffsetReferenceSpace(new XRRigidTransform({ x: 0, y: -1.45, z: 0 }));
+  }
+  session.addEventListener("selectstart", vrStartDrag);
+  session.addEventListener("squeezestart", vrStartDrag);
+  session.addEventListener("selectend", e => vrEndDrag(e, true));
+  session.addEventListener("squeezeend", e => vrEndDrag(e, false));
+  session.addEventListener("end", () => { xr = null; lastT = 0; vrBtn.textContent = "Enter VR"; show(); });
+  vrBtn.textContent = "Exit VR";
+  lastT = 0;
+  session.requestAnimationFrame(vrFrame);
+}
+
+if (navigator.xr) {
+  navigator.xr.isSessionSupported("immersive-vr").then(ok => {
+    if (!ok) return;
+    vrBtn.style.display = "block";
+    vrBtn.addEventListener("click", () => enterVR().catch(e => { console.error(e); setMsg("Could not start VR: " + e.message); }));
+  }).catch(() => {});
+}
+
+// ---- start
+let sources;
+(async () => {
+  if (S.codec === "h264") {
+    if (!("VideoDecoder" in window)) {
+      setMsg("This browser has no WebCodecs video decoder. Open the page in a current Chrome, Edge, Safari or Firefox, or rebuild with -codec jpg.");
+      return;
+    }
+    const L = S.layers[0];
+    const sup = await VideoDecoder.isConfigSupported({ codec: L.codec, codedWidth: L.codedWidth, codedHeight: L.codedHeight }).catch(() => ({}));
+    if (!sup.supported) { setMsg(`This browser cannot decode ${L.codec}. Rebuild with -codec jpg.`); return; }
+  }
+  sources = S.layers.map((L, i) => S.codec === "h264" ? h264Source(L, i) : imageSource(L, i));
+  const box = document.getElementById("layers");
+  if (S.layers.length > 1) S.layers.forEach((L, i) => {
+    const b = document.createElement("button");
+    b.textContent = `${i + 1}  ${L.name}`;
+    b.addEventListener("click", () => setLayer(i));
+    box.appendChild(b);
+  });
+  readHash();
+  fit();
+  setLayer(state.layer);
+})();
+</script>
+</body>
+</html>
+"""
+
+if __name__ == "__main__":
+    main()
