@@ -14,6 +14,26 @@ Each run writes `splat.ply` (standard 3DGS format: opens in SuperSplat, antimatt
 other splat viewers), `model.pt`, `meta.json` (refined rig, held-out PSNR) and held-out test
 images (`test/`, photo on the left, render on the right).
 
+## Results (half resolution, CPU)
+
+| Scan | Steps | Splats | Held-out PSNR | Refined rig |
+|---|---|---|---|---|
+| Purple flower | 7000 | 83k | 32.1 dB | 259.7 frames/turn, tilt -1.7°, elevation -4.9° |
+| LED | 6000 | 119k | 28.7 dB | 256.6 frames/turn, tilt -17.0°, elevation -3.9° |
+
+PSNR is measured inside the aperture on every 8th frame, which was left out of training.
+Rows of the grids are camera elevation (-15°, 0°, +15°, +30°); every photo was taken at one height.
+
+![Purple flower from new angles](results/purple_flower_grid.jpg)
+![LED from new angles](results/led_grid.jpg)
+
+`results/*_compare.jpg`: held-out photo, render at the same angle, render 7.5° away.
+`results/failure_backdrop_shell.jpg`: what happens without the backdrop handling below.
+
+The LED is the hard case: clear epoxy refracts what is behind it, which splats cannot do, so
+the dome comes out as a milky solid with the inside details painted on, and a moving shadow on
+the backdrop leaves some streaks at the lower left.
+
 ## How it handles a turntable
 
 Off-the-shelf splat and photogrammetry tools (COLMAP, nerfstudio, Postshot, RealityCapture)
