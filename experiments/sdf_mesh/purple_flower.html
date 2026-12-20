@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SDF mesh viewer</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #1d1f22; color: #ddd; font: 14px system-ui, sans-serif; overflow: hidden; }
+  #ui { position: absolute; top: 10px; left: 10px; background: rgba(0,0,0,.45); padding: 8px 10px; border-radius: 6px; }
+  #ui label { margin-right: 10px; cursor: pointer; }
+  #msg { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; pointer-events: none; }
+</style>
+<script type="importmap">
+{ "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+               "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/" } }
+</script>
+</head>
+<body>
+<div id="ui">
+  <label><input type="radio" name="m" value="colour" checked> colour</label>
+  <label><input type="radio" name="m" value="lit"> colour + light</label>
+  <label><input type="radio" name="m" value="clay"> geometry</label>
+  <label><input type="checkbox" id="spin" checked> spin</label>
+</div>
+<div id="msg">loading mesh…</div>
+<script type="module">
+import * as THREE from "three";
+import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+
+const src = new URLSearchParams(location.search).get("src") || "purple_flower.glb";
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(devicePixelRatio);
+renderer.setSize(innerWidth, innerHeight);
+document.body.appendChild(renderer.domElement);
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x1d1f22);
+const camera = new THREE.PerspectiveCamera(30, innerWidth / innerHeight, 0.01, 100);
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true;
+scene.add(new THREE.HemisphereLight(0xffffff, 0x404040, 1.6));
+const sun = new THREE.DirectionalLight(0xffffff, 2.0);
+sun.position.set(2, 3, 2);
+scene.add(sun);
+
+const mats = {
+  colour: new THREE.MeshBasicMaterial({ vertexColors: true }),
+  lit: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.8 }),
+  clay: new THREE.MeshStandardMaterial({ color: 0xd8d2c8, roughness: 0.7 }),
+};
+let mesh;
+new GLTFLoader().load(src, (g) => {
+  g.scene.traverse((o) => { if (o.isMesh) mesh = o; });
+  mesh.geometry.computeVertexNormals();
+  mesh.material = mats.colour;
+  const box = new THREE.Box3().setFromObject(mesh);
+  const c = box.getCenter(new THREE.Vector3()), r = box.getSize(new THREE.Vector3()).length() / 2;
+  mesh.position.sub(c);
+  scene.add(mesh);
+  camera.position.set(0, r * 0.6, r * 3.6);
+  controls.target.set(0, 0, 0);
+  document.getElementById("msg").remove();
+}, undefined, (e) => { document.getElementById("msg").textContent = "could not load " + src; console.error(e); });
+
+for (const el of document.querySelectorAll("input[name=m]"))
+  el.onchange = () => { if (mesh) mesh.material = mats[el.value]; };
+addEventListener("resize", () => {
+  camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight);
+});
+renderer.setAnimationLoop(() => {
+  if (mesh && document.getElementById("spin").checked) mesh.rotation.y += 0.004;
+  controls.update();
+  renderer.render(scene, camera);
+});
+</script>
+</body>
+</html>

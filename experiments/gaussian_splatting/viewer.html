@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Gaussian splat viewer</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #1d1f22; color: #ddd; font: 14px system-ui, sans-serif; overflow: hidden; }
+  #ui { position: absolute; top: 10px; left: 10px; z-index: 10; background: rgba(0,0,0,.45); padding: 8px 10px; border-radius: 6px; }
+  #ui a { color: #9cf; margin-right: 10px; }
+  #ui a.on { color: #fff; font-weight: 600; text-decoration: none; }
+  #msg { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; pointer-events: none; z-index: 5; }
+</style>
+<script type="importmap">
+{ "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+               "@mkkellogg/gaussian-splats-3d": "https://cdn.jsdelivr.net/npm/@mkkellogg/gaussian-splats-3d@0.4.7/build/gaussian-splats-3d.module.js" } }
+</script>
+</head>
+<body>
+<div id="ui">
+  <a href="?scan=purple_flower" data-scan="purple_flower">purple flower</a>
+  <a href="?scan=led" data-scan="led">LED</a>
+  <span id="info"></span>
+</div>
+<div id="msg">loading splats…</div>
+<script type="module">
+import * as GaussianSplats3D from "@mkkellogg/gaussian-splats-3d";
+
+// Splats are in the training rig's frame: turntable axis = world y, image y points down,
+// so "up" is -y and the camera at spin angle 0 sits on -z looking towards +z.
+const scans = {
+  purple_flower: { file: "purple_flower.ply", centre: [-0.02, 0.28, 0.05] },
+  led:           { file: "led.ply",           centre: [0.0, 0.07, 0.08] },
+};
+const name = new URLSearchParams(location.search).get("scan") || "purple_flower";
+const scan = scans[name] || scans.purple_flower;
+for (const a of document.querySelectorAll("#ui a")) a.classList.toggle("on", a.dataset.scan === name);
+fetch(name + ".json").then(r => r.json()).then(m => {
+  document.getElementById("info").textContent =
+    `${m.gaussians.toLocaleString()} splats · held-out PSNR ${m.test_psnr.toFixed(1)} dB`;
+}).catch(() => {});
+
+const [cx, cy, cz] = scan.centre;
+const viewer = new GaussianSplats3D.Viewer({
+  cameraUp: [0, -1, 0],
+  initialCameraPosition: [cx, cy - 0.35, cz - 3.2],
+  initialCameraLookAt: scan.centre,
+  sharedMemoryForWorkers: false,          // GitHub Pages sends no COOP/COEP headers
+  sphericalHarmonicsDegree: 3,
+});
+viewer.addSplatScene(scan.file, {
+  progressiveLoad: false,
+  showLoadingUI: true,
+  splatAlphaRemovalThreshold: 5,
+}).then(() => {
+  document.getElementById("msg").remove();
+  viewer.start();
+}).catch((e) => {
+  document.getElementById("msg").textContent = "could not load " + scan.file;
+  console.error(e);
+});
+</script>
+</body>
+</html>
