@@ -14,7 +14,7 @@ Python 3 and Pillow (`pip install pillow`). PyAV is only needed for `-codec h264
 python pack360.py [-inf_location DIR] layer1/ [layer2/ ...] [-out 3dviewer.html]
 ```
 
-Without a `scan.inf`, a folder of `Frame####.png` is treated as a single-axis 360° sweep. Use `-links "Seedling=index.html,Purple flower=360_scan_purple_flower.html"` to add links between viewer pages. Run `python pack360.py -h` for all options (`-codec webp|jpg|h264`, `-reverse`, `-stereo_deg`, ...).
+Without a `scan.inf`, a folder of `Frame####.png` is treated as a single-axis 360° sweep. Use `-links "Seedling=index.html,Purple flower=360_scan_purple_flower.html"` to add links between viewer pages. Use `-flip_order` for a scan that turned the other way (the LED example). Run `python pack360.py -h` for all options (`-codec webp|jpg|h264`, `-reverse`, `-stereo_deg`, ...).
 
 ## Examples
 
@@ -37,6 +37,7 @@ Every viewer has an **Enter VR** button (WebXR, no app needed). Each eye gets a 
 | Rotate | Hold trigger or grip and move sideways, or thumbstick left/right | Pinch (away from the panel) and move sideways |
 | Resize | Both triggers and pull apart / together, thumbstick up/down (single-axis scans) | Pinch with both hands and pull apart / together |
 | Move the panel or the photo | Point at the bar above the panel (or the caption under the photo), hold the trigger and move | Point at the bar or caption, pinch and move |
+| Go to another scan | Point at a page in the column left of the panel and pull the trigger | Poke it, or point and pinch |
 | Look around the specimen | Move your head sideways (head tracking, ±24 frames; `-head_frames`) | same |
 | Panel: layers, swap eyes, depth −/+, size −/+, spin, recenter, reset size, head tracking on/reversed/off (starts reversed; `-head_forward`), exit | Point and pull the trigger | Poke a button with your fingertip, or point and pinch |
 

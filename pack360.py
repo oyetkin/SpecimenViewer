@@ -481,6 +481,8 @@ def parse_args(argv):
                     help="VR: start with head tracking not reversed (default is reversed; the panel cycles it)")
     ap.add_argument("-noswap", action="store_true",
                     help="VR: start with the eyes not swapped (default is swapped; the panel toggles it)")
+    ap.add_argument("-flip_order", action="store_true",
+                    help="reverse the frame order (for a scan that turned the other way)")
     ap.add_argument("-reverse", action="store_true", help="reverse the horizontal drag/arrow direction")
     ap.add_argument("-reverse_v", action="store_true", help="reverse the vertical drag/arrow direction")
     ap.add_argument("-preview_format", choices=("auto", "jpg", "png"), default="auto",
@@ -538,6 +540,9 @@ def main(argv=None):
         del sheet
 
     (hf, vf, tw, th), layout = ref
+    if args.flip_order:  # scan turned the other way: reverse the horizontal order within each row
+        loaded = [(fo, [fr[v * hf + h] for v in range(vf) for h in reversed(range(hf))]) for fo, fr in loaded]
+        log("frame order reversed (-flip_order)")
     if not inf:  # single-axis: work out the angles
         n = hf
         if args.frames360:
@@ -929,7 +934,8 @@ function vrInit(session) {
     tex: [tex(), tex()], shownIdx: [-1, -1], want: [-1, -1],
     labelTex: tex(), labelCanvas: label, labelText: "",
     panelTex: tex(), panelCanvas: panel, panelKey: "", hover: -1,
-    dotTex: tex([90, 220, 255, 255]), handleTex: tex([110, 110, 120, 255]), cursorTex: tex([255, 255, 255, 255]),
+    dotTex: tex([90, 220, 255, 255]), handleTex: tex([110, 110, 120, 255]),
+    linksTex: tex(), linksCanvas: Object.assign(document.createElement("canvas"), { width: 352, height: 102 * Math.max(1, LINKS.length) }), linksKey: "", cursorTex: tex([255, 255, 255, 255]),
     dynBuf: gl.createBuffer(), dots: [], cursors: [],
     refSpace: null, stickAcc: [0, 0], spinAcc: 0, buttons: new Map(), hands: new Map(), lastPress: 0,
     loc: { p: gl.getAttribLocation(prog, "p"), t: gl.getAttribLocation(prog, "t"),
@@ -970,10 +976,22 @@ function buttonAt(hit) {
   const i = row * PCOLS + col;
   return i < PANEL_BUTTONS.length ? i : -1;
 }
+const LINKS = S.links || [];
+function linkAt(hit) {                     // vertical column of page links beside the panel
+  if (!hit || !LINKS.length) return -1;
+  const row = Math.floor(hit.y * LINKS.length), fy = hit.y * LINKS.length - row;
+  if (fy < 0.1 || fy > 0.9 || hit.x < 0.04 || hit.x > 0.96) return -1;
+  return 100 + row;
+}
 function pressButton(i) {
   const now = performance.now();
   if (i < 0 || now - xr.lastPress < 350) return;
   xr.lastPress = now;
+  if (i >= 100) {                          // page link: the next page re-enters VR where the browser allows
+    const L = LINKS[i - 100];
+    if (L && !L.here) location.href = L.url.split("#")[0];
+    return;
+  }
   const b = PANEL_BUTTONS[i];
   if (b.dim && b.dim()) return;
   b.act();
@@ -999,6 +1017,11 @@ function vrPanelGeometry() {             // panel plus the grab bar along its to
   const L = xr.layout, w = 0.28, h = 0.15;
   L.panel = quadBuffer({ c: L.panelC, u: L.r, v: L.pv, w, h }, L.panel);
   L.handle = quadBuffer({ c: V3.add(L.panelC, V3.mul(L.pv, h / 2 + 0.02)), u: L.r, v: L.pv, w: w * 0.6, h: 0.03 }, L.handle);
+  if (LINKS.length) {
+    const lw = 0.11, lh = 0.032 * LINKS.length;
+    const c = V3.add(V3.sub(L.panelC, V3.mul(L.r, w / 2 + 0.015 + lw / 2)), V3.mul(L.pv, (lh - h) / 2));
+    L.links = quadBuffer({ c, u: L.r, v: L.pv, w: lw, h: lh }, L.links);
+  }
 }
 function vrPhotoGeometry() {             // photo 0.8 m tall at size 1, label just under it
   const L = xr.layout;
@@ -1031,6 +1054,19 @@ function vrTextures() {
     g.fillStyle = "#eee"; g.font = "38px system-ui, sans-serif"; g.textAlign = "center"; g.textBaseline = "middle";
     g.fillText(t, c.width / 2, c.height / 2);
     gl.bindTexture(gl.TEXTURE_2D, xr.labelTex);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, c);
+  }
+  if (LINKS.length && xr.linksKey !== xr.hover + "") {
+    xr.linksKey = xr.hover + "";
+    const c = xr.linksCanvas, g = c.getContext("2d"), bh = c.height / LINKS.length;
+    g.fillStyle = "#1b1b1f"; g.fillRect(0, 0, c.width, c.height);
+    g.font = "600 40px system-ui, sans-serif"; g.textAlign = "center"; g.textBaseline = "middle";
+    LINKS.forEach((L, i) => {
+      g.fillStyle = L.here ? "#b8322b" : xr.hover === 100 + i ? "#3d6fe0" : "#3a3a42";
+      g.beginPath(); g.roundRect(c.width * 0.04, i * bh + bh * 0.1, c.width * 0.92, bh * 0.8, 18); g.fill();
+      g.fillStyle = "#fff"; g.fillText(L.label, c.width / 2, i * bh + bh / 2);
+    });
+    gl.bindTexture(gl.TEXTURE_2D, xr.linksTex);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, c);
   }
   const key = [xr.hover, xr.swap, xr.spin, state.layer, xr.headMode].join();
@@ -1067,6 +1103,8 @@ function vrInput(frame, dt) {
       const o = V3.of(rp.transform.position), d = V3.rot(rp.transform.orientation, [0, 0, -1]);
       const hit = hitQuad(L.panel, o, d);
       if (hit) { xr.cursors.push(hit.p); const b = buttonAt(hit); if (b >= 0) hover = b; }
+      const hl = L.links && hitQuad(L.links, o, d);
+      if (hl) { xr.cursors.push(hl.p); const b = linkAt(hl); if (b >= 0) hover = b; }
       const hb = hitQuad(L.handle, o, d) || hitQuad(L.label, o, d);
       if (hb) { xr.cursors.push(hb.p); hover = -2; }
     }
@@ -1081,9 +1119,14 @@ function vrInput(frame, dt) {
       // poke: index fingertip pushed through the panel
       const tip = jointPos(frame, src.hand, "index-finger-tip");
       if (tip) {
-        const n = V3.cross(L.panel.u, L.panel.v), s = V3.dot(V3.sub(tip, L.panel.c), n);
-        const proj = hitQuad(L.panel, tip, V3.mul(n, -1)) || hitQuad(L.panel, tip, n);
-        const b = proj ? buttonAt(proj) : -1;
+        const n = V3.cross(L.panel.u, L.panel.v);   // links share the panel's plane
+        let s = V3.dot(V3.sub(tip, L.panel.c), n), b = -1;
+        for (const [q, at] of [[L.panel, buttonAt], [L.links, linkAt]]) {
+          if (!q) continue;
+          const proj = hitQuad(q, tip, V3.mul(n, -1)) || hitQuad(q, tip, n);
+          const bb = proj ? at(proj) : -1;
+          if (bb >= 0) b = bb;
+        }
         if (b >= 0 && s < 0.05) hover = b;
         if (hs.s > 0.008 && s <= 0.008 && s > -0.05 && b >= 0) pressButton(b);
         hs.s = s; hs.tip = tip;
@@ -1174,6 +1217,8 @@ function vrSelectStart(e) {
     }
     const hit = hitQuad(L.panel, o, d);
     if (hit) { pressButton(buttonAt(hit)); return; }
+    const hl = L.links && hitQuad(L.links, o, d);
+    if (hl) { pressButton(linkAt(hl)); return; }
   }
   const space = src.gripSpace || src.targetRaySpace;
   const pose = e.frame.getPose(space, xr.refSpace);
@@ -1253,6 +1298,7 @@ function vrFrame(t, frame) {
     draw(Ly.label, xr.labelTex);
     draw(Ly.panel, xr.panelTex);
     draw(Ly.handle, xr.handleTex);
+    if (Ly.links) draw(Ly.links, xr.linksTex);
     if (dots.length) {
       bind(xr.dynBuf);
       gl.bindTexture(gl.TEXTURE_2D, xr.dotTex); gl.drawArrays(gl.TRIANGLES, 0, nHand * 6);
@@ -1312,6 +1358,9 @@ let sources;
     a.textContent = L.label; a.href = L.url;
     if (L.here) a.className = "here";
     nav.appendChild(a);
+  });
+  if (navigator.xr) navigator.xr.addEventListener("sessiongranted", () => {
+    enterVR().catch(e => console.error(e));
   });
   readHash();
   fit();
