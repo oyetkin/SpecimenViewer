@@ -475,6 +475,8 @@ def parse_args(argv):
                     help="VR: angle between the left- and right-eye photos (default 4; negative swaps)")
     ap.add_argument("-head_frames", type=int, default=48,
                     help="VR: head tracking range in frames (default 48, i.e. +/-24; 0 turns it off)")
+    ap.add_argument("-head_forward", action="store_true",
+                    help="VR: start with head tracking not reversed (default is reversed; the panel cycles it)")
     ap.add_argument("-noswap", action="store_true",
                     help="VR: start with the eyes not swapped (default is swapped; the panel toggles it)")
     ap.add_argument("-reverse", action="store_true", help="reverse the horizontal drag/arrow direction")
@@ -572,7 +574,7 @@ def main(argv=None):
     manifest = {
         "title": title, "codec": args.codec, "mime": {"jpg": "image/jpeg", "webp": "image/webp"}.get(args.codec),
         "hframes": hf, "vframes": vf, "width": tw, "height": th, "wrap": layout.wrap,
-        "reverse": args.reverse, "reverseV": args.reverse_v, "stereoDeg": args.stereo_deg, "swapEyes": not args.noswap, "headFrames": max(0, args.head_frames),
+        "reverse": args.reverse, "reverseV": args.reverse_v, "stereoDeg": args.stereo_deg, "swapEyes": not args.noswap, "headFrames": max(0, args.head_frames), "headReverse": not args.head_forward,
         "hAngles": layout.h_angles, "vAngles": layout.v_angles, "layers": layers_out,
     }
     payload = json.dumps(manifest, separators=(",", ":")).replace("</", "<\\/")
@@ -906,7 +908,7 @@ function vrInit(session) {
   const panel = document.createElement("canvas"); panel.width = 1024; panel.height = 548;
   xr = {
     session, gl, prog, swap: S.swapEyes !== false, spin: false, layout: null, scale: 1, drags: new Map(), pinch2: null,
-    headMode: S.headFrames > 0 ? 1 : 0, headOff: 0,
+    headMode: S.headFrames > 0 ? (S.headReverse === false ? 1 : 2) : 0, headOff: 0,
     tex: [tex(), tex()], shownIdx: [-1, -1], want: [-1, -1],
     labelTex: tex(), labelCanvas: label, labelText: "",
     panelTex: tex(), panelCanvas: panel, panelKey: "", hover: -1,

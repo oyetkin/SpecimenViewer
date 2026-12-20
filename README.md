@@ -36,6 +36,12 @@ Every viewer has an **Enter VR** button (WebXR, no app needed). Each eye gets a 
 | Rotate | Hold trigger or grip and move sideways, or thumbstick left/right | Pinch (away from the panel) and move sideways |
 | Resize | Both triggers and pull apart / together, thumbstick up/down (single-axis scans) | Pinch with both hands and pull apart / together |
 | Look around the specimen | Move your head sideways (head tracking, ±24 frames; `-head_frames`) | same |
-| Panel: layers, swap eyes, depth −/+, size −/+, spin, recenter, reset size, head tracking on/reversed/off, exit | Point and pull the trigger | Poke a button with your fingertip, or point and pinch |
+| Panel: layers, swap eyes, depth −/+, size −/+, spin, recenter, reset size, head tracking on/reversed/off (starts reversed; `-head_forward`), exit | Point and pull the trigger | Poke a button with your fingertip, or point and pinch |
 
 VR mode needs HTTPS (GitHub Pages works) or localhost.
+
+## Acknowledgements
+
+The original concept comes from a student at Izmir Science High School (İzmir Fen Lisesi) in 2018, with Oğuz Yetkin, Eren Akçin, Hale Gökcan, Filiz Karaoğlu, Begüm Savaşan and Aylin Şendemir ("Development of a Low Cost Open Source 3D Scanner and Viewer for Biological Specimens").
+
+The microscopic scans were performed by another group of students in 2022 (Cansu Yetkin, Kerem Bozkaya, Bulut Bolcal, Caglar Balik) as an entry into the 2023 TEKNOFEST competition.
