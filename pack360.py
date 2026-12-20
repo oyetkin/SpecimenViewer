@@ -461,6 +461,8 @@ def parse_args(argv):
     ap.add_argument("-gop", type=int, default=0, help="h264 keyframe interval (default: one row, max 32)")
     ap.add_argument("-labels", default=None, help="comma-separated layer names (default: folder names)")
     ap.add_argument("-title", default=None, help="page title")
+    ap.add_argument("-links", default=None,
+                    help='links to other viewer pages, shown top left: "Seedling=index.html,Flower=flower.html"')
     ap.add_argument("-tile", default=None, help="tile size when building a preview, WxH "
                                                 "(default: native PNG size; 320x180 matches the 2018 viewer)")
     ap.add_argument("-rebuild", action="store_true", help="rebuild the preview from the PNGs even if one exists "
@@ -574,7 +576,7 @@ def main(argv=None):
     manifest = {
         "title": title, "codec": args.codec, "mime": {"jpg": "image/jpeg", "webp": "image/webp"}.get(args.codec),
         "hframes": hf, "vframes": vf, "width": tw, "height": th, "wrap": layout.wrap,
-        "reverse": args.reverse, "reverseV": args.reverse_v, "stereoDeg": args.stereo_deg, "swapEyes": not args.noswap, "headFrames": max(0, args.head_frames), "headReverse": not args.head_forward,
+        "reverse": args.reverse, "reverseV": args.reverse_v, "stereoDeg": args.stereo_deg, "links": _parse_links(args.links, args.out), "swapEyes": not args.noswap, "headFrames": max(0, args.head_frames), "headReverse": not args.head_forward,
         "hAngles": layout.h_angles, "vAngles": layout.v_angles, "layers": layers_out,
     }
     payload = json.dumps(manifest, separators=(",", ":")).replace("</", "<\\/")
@@ -583,6 +585,16 @@ def main(argv=None):
         f.write(html)
     log(f"wrote {args.out} ({os.path.getsize(args.out) / 1e6:.2f} MB, {len(layers_out)} layer(s), "
         f"{hf}x{vf} frames of {tw}x{th})")
+
+
+def _parse_links(spec, out):
+    links = []
+    for part in (spec or "").split(","):
+        if "=" in part:
+            label, url = (x.strip() for x in part.split("=", 1))
+            links.append({"label": label, "url": url,
+                          "here": os.path.basename(url) == os.path.basename(out)})
+    return links
 
 
 def _html_escape(s):
@@ -608,6 +620,10 @@ VIEWER_HTML = r"""<!DOCTYPE html>
   #layers button { font: inherit; color: #eee; background: rgba(60,60,60,.55); border: 1px solid #777;
     border-radius: 6px; padding: 7px 12px; min-width: 96px; text-align: left; cursor: pointer; }
   #layers button.on { border: 2px solid #e33; background: rgba(160,20,20,.35); }
+  #nav { position: fixed; top: 10px; left: 10px; display: flex; flex-wrap: wrap; gap: 6px; max-width: 60%; }
+  #nav a { color: #ddd; text-decoration: none; background: rgba(60,60,60,.55); border: 1px solid #666;
+    border-radius: 6px; padding: 6px 10px; font-size: 13px; }
+  #nav a.here { border-color: #e33; color: #fff; }
   #hud { position: fixed; left: 10px; bottom: 10px; font: 12px ui-monospace, Menlo, Consolas, monospace;
     color: #bbb; background: rgba(0,0,0,.45); padding: 4px 8px; border-radius: 4px; pointer-events: none; }
   #vr { position: fixed; right: 10px; bottom: 10px; display: none; font: 600 16px system-ui, sans-serif;
@@ -619,6 +635,7 @@ VIEWER_HTML = r"""<!DOCTYPE html>
 <body>
 <div id="stage"><canvas id="view"></canvas></div>
 <div id="layers"></div>
+<nav id="nav"></nav>
 <div id="hud"></div>
 <div id="msg">Loading…</div>
 <button id="vr">Enter VR</button>
@@ -1251,6 +1268,13 @@ let sources;
     b.textContent = `${i + 1}  ${L.name}`;
     b.addEventListener("click", () => setLayer(i));
     box.appendChild(b);
+  });
+  const nav = document.getElementById("nav");
+  (S.links || []).forEach(L => {
+    const a = document.createElement("a");
+    a.textContent = L.label; a.href = L.url;
+    if (L.here) a.className = "here";
+    nav.appendChild(a);
   });
   readHash();
   fit();
