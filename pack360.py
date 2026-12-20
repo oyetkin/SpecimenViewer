@@ -809,19 +809,58 @@ window.addEventListener("resize", fit);
 // ---- WebXR stereo turntable: each eye sees a real photo a few degrees apart
 const vrBtn = document.getElementById("vr");
 const STEP_DEG = H > 1 ? Math.abs(S.hAngles[1] - S.hAngles[0]) || 360 / H : 360;
-const STEREO = (S.stereoDeg < 0 ? -1 : 1) * Math.max(1, Math.round(Math.abs(S.stereoDeg || 4) / STEP_DEG));
+let stereo = (S.stereoDeg < 0 ? -1 : 1) * Math.max(1, Math.round(Math.abs(S.stereoDeg || 4) / STEP_DEG));
 let xr = null;   // active VR state
 
+const V3 = {
+  add: (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]],
+  sub: (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]],
+  mul: (a, s) => [a[0] * s, a[1] * s, a[2] * s],
+  dot: (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2],
+  cross: (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]],
+  norm: a => { const l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, a[1] / l, a[2] / l]; },
+  dist: (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]),
+  of: p => [p.x, p.y, p.z],
+  rot: (q, v) => {  // rotate v by quaternion q {x,y,z,w}
+    const u = [q.x, q.y, q.z], s = q.w;
+    const a = V3.mul(u, 2 * V3.dot(u, v)), b = V3.mul(v, s * s - V3.dot(u, u)), c = V3.mul(V3.cross(u, v), 2 * s);
+    return V3.add(V3.add(a, b), c);
+  }
+};
+
 function eyeFrames() {
-  // left eye at h, right eye STEREO frames along the sweep (B/Y swaps them)
+  // left eye at h, right eye `stereo` frames along the sweep (Swap eyes flips them)
   let l = state.h, r;
-  if (S.wrap) r = ((l + STEREO) % H + H) % H;
+  if (S.wrap) r = ((l + stereo) % H + H) % H;
   else {
-    l = Math.max(Math.max(0, -STEREO), Math.min(l, H - 1 - Math.max(0, STEREO)));
+    l = Math.max(Math.max(0, -stereo), Math.min(l, H - 1 - Math.max(0, stereo)));
     l = Math.max(0, Math.min(H - 1, l));
-    r = Math.max(0, Math.min(H - 1, l + STEREO));
+    r = Math.max(0, Math.min(H - 1, l + stereo));
   }
   return xr && xr.swap ? [r, l] : [l, r];
+}
+
+// panel buttons (4 x 2), usable by poking with a fingertip, pinch-pointing, or controller trigger
+const PANEL_BUTTONS = [
+  { label: "◀ Layer", act: () => vrLayer(-1), dim: () => S.layers.length < 2 },
+  { label: "Layer ▶", act: () => vrLayer(1), dim: () => S.layers.length < 2 },
+  { label: "Swap eyes", act: () => { xr.swap = !xr.swap; xr.want = [-1, -1]; }, on: () => xr.swap },
+  { label: "Exit VR", act: () => xr.session.end() },
+  { label: "Depth −", act: () => vrDepth(-1) },
+  { label: "Depth +", act: () => vrDepth(1) },
+  { label: "Spin", act: () => { xr.spin = !xr.spin; }, on: () => xr.spin },
+  { label: "Recenter", act: () => { xr.layout = null; } },
+];
+const PCOLS = 4, PROWS = 2;
+
+function vrLayer(d) {
+  if (S.layers.length < 2) return;
+  setLayer((state.layer + d + S.layers.length) % S.layers.length);
+  xr.want = [-1, -1];
+}
+function vrDepth(d) {
+  const s = Math.sign(stereo) || 1, m = Math.max(1, Math.min(Math.floor(H / 4), Math.abs(stereo) + d));
+  stereo = s * m; xr.want = [-1, -1];
 }
 
 function vrInit(session) {
@@ -837,31 +876,23 @@ function vrInit(session) {
   const prog = gl.createProgram();
   gl.attachShader(prog, sh(gl.VERTEX_SHADER, vs)); gl.attachShader(prog, sh(gl.FRAGMENT_SHADER, fs));
   gl.linkProgram(prog);
-  const quad = (cx, cy, cz, w, h) => {   // two triangles facing +z, world coordinates
-    const x0 = cx - w / 2, x1 = cx + w / 2, y0 = cy - h / 2, y1 = cy + h / 2;
-    const b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b);
-    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([
-      x0, y0, cz, 0, 1,  x1, y0, cz, 1, 1,  x1, y1, cz, 1, 0,
-      x0, y0, cz, 0, 1,  x1, y1, cz, 1, 0,  x0, y1, cz, 0, 0]), gl.STATIC_DRAW);
-    return b;
-  };
-  const tex = () => { const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t);
+  const tex = (rgba = [30, 30, 30, 255]) => { const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([30, 30, 30, 255]));
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(rgba));
     return t; };
-  // photo plane: 0.8 m tall (wider scans keep their aspect), 1.2 m in front
-  const ph = 0.8, pw = ph * S.width / S.height, eyeY = 1.45, dist = -1.2;
   const label = document.createElement("canvas"); label.width = 1024; label.height = 96;
+  const panel = document.createElement("canvas"); panel.width = 1024; panel.height = 512;
   xr = {
-    session, gl, prog, swap: false,
-    photo: quad(0, eyeY, dist, pw, ph),
-    labelQuad: quad(0, eyeY - ph / 2 - 0.07, dist, 0.75, 0.07),
+    session, gl, prog, swap: false, spin: false, layout: null,
     tex: [tex(), tex()], shownIdx: [-1, -1], want: [-1, -1],
     labelTex: tex(), labelCanvas: label, labelText: "",
-    refSpace: null, floorOffset: 0, drag: null, stickAcc: [0, 0], buttons: new Map(),
+    panelTex: tex(), panelCanvas: panel, panelKey: "", hover: -1,
+    dotTex: tex([90, 220, 255, 255]), cursorTex: tex([255, 255, 255, 255]),
+    dynBuf: gl.createBuffer(), dots: [], cursors: [],
+    refSpace: null, drag: null, stickAcc: [0, 0], spinAcc: 0, buttons: new Map(), hands: new Map(), lastPress: 0,
     loc: { p: gl.getAttribLocation(prog, "p"), t: gl.getAttribLocation(prog, "t"),
            P: gl.getUniformLocation(prog, "P"), V: gl.getUniformLocation(prog, "V"),
            tex: gl.getUniformLocation(prog, "tex") }
@@ -870,11 +901,65 @@ function vrInit(session) {
   return gl;
 }
 
+// quads: centre c, unit right u, unit up v, size w x h (metres)
+function quadVerts(q, out, o = 0) {
+  const { c, u, v, w, h } = q, a = V3.mul(u, w / 2), b = V3.mul(v, h / 2);
+  const p00 = V3.sub(V3.sub(c, a), b), p10 = V3.sub(V3.add(c, a), b), p11 = V3.add(V3.add(c, a), b), p01 = V3.add(V3.sub(c, a), b);
+  const vs = [[p00, 0, 1], [p10, 1, 1], [p11, 1, 0], [p00, 0, 1], [p11, 1, 0], [p01, 0, 0]];
+  for (const [p, s, t] of vs) { out[o++] = p[0]; out[o++] = p[1]; out[o++] = p[2]; out[o++] = s; out[o++] = t; }
+  return o;
+}
+function quadBuffer(q) {
+  const gl = xr.gl, b = gl.createBuffer(), a = new Float32Array(30);
+  quadVerts(q, a); gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, a, gl.STATIC_DRAW);
+  q.buf = b; return q;
+}
+function hitQuad(q, o, d) {           // ray o + t d against quad q -> {x, y in 0..1, t} or null
+  const n = V3.cross(q.u, q.v), den = V3.dot(d, n);
+  if (Math.abs(den) < 1e-6) return null;
+  const t = V3.dot(V3.sub(q.c, o), n) / den;
+  if (t < 0) return null;
+  const p = V3.add(o, V3.mul(d, t)), r = V3.sub(p, q.c);
+  const x = V3.dot(r, q.u) / q.w + 0.5, y = 0.5 - V3.dot(r, q.v) / q.h;
+  return x >= 0 && x <= 1 && y >= 0 && y <= 1 ? { x, y, t, p } : null;
+}
+function buttonAt(hit) {
+  if (!hit) return -1;
+  const col = Math.floor(hit.x * PCOLS), row = Math.floor(hit.y * PROWS);
+  const fx = hit.x * PCOLS - col, fy = hit.y * PROWS - row;
+  if (fx < 0.05 || fx > 0.95 || fy < 0.08 || fy > 0.92) return -1;   // gaps between buttons
+  return row * PCOLS + col;
+}
+function pressButton(i) {
+  const now = performance.now();
+  if (i < 0 || now - xr.lastPress < 350) return;
+  xr.lastPress = now;
+  const b = PANEL_BUTTONS[i];
+  if (b.dim && b.dim()) return;
+  b.act();
+}
+
+// place everything relative to where the head is (and which way it faces) at entry / Recenter
+function vrLayout(pose) {
+  const head = V3.of(pose.transform.position);
+  let f = V3.rot(pose.transform.orientation, [0, 0, -1]); f = V3.norm([f[0], 0, f[2]]);
+  const up = [0, 1, 0], r = V3.norm(V3.cross(f, up));
+  const ph = 0.8, pw = ph * S.width / S.height;
+  const photoC = V3.add(head, V3.mul(f, 1.2));
+  const tilt = 35 * Math.PI / 180;    // panel leans back like a lectern
+  const pv = V3.norm(V3.add(V3.mul(up, Math.cos(tilt)), V3.mul(f, Math.sin(tilt))));
+  xr.layout = {
+    r, up, f,
+    photo: quadBuffer({ c: photoC, u: r, v: up, w: pw, h: ph }),
+    label: quadBuffer({ c: V3.add(photoC, [0, -ph / 2 - 0.06, 0]), u: r, v: up, w: 0.75, h: 0.07 }),
+    panel: quadBuffer({ c: V3.add(V3.add(head, V3.mul(f, 0.42)), [0, -0.38, 0]), u: r, v: pv, w: 0.40, h: 0.20 }),
+  };
+}
+
 function vrUpload(eye, idx) {          // fetch the decoded frame and put it on that eye's texture
   if (xr.want[eye] === idx) return;
   xr.want[eye] = idx;
-  const li = state.layer;
-  sources[li].get(state.v * H + idx).then(b => {
+  sources[state.layer].get(state.v * H + idx).then(b => {
     if (!xr || !b || xr.want[eye] !== idx) return;
     const gl = xr.gl;
     gl.bindTexture(gl.TEXTURE_2D, xr.tex[eye]);
@@ -883,31 +968,87 @@ function vrUpload(eye, idx) {          // fetch the decoded frame and put it on 
   });
 }
 
-function vrLabel() {
+function vrTextures() {
   const t = `${S.layers[state.layer].name}   ${(+S.hAngles[state.h]).toFixed(1)}°` +
-            (V > 1 ? `   v ${S.vAngles[state.v]}°` : "") + (xr.swap ? "   (eyes swapped)" : "");
-  if (t === xr.labelText) return;
-  xr.labelText = t;
-  const c = xr.labelCanvas, g = c.getContext("2d");
-  g.fillStyle = "#222"; g.fillRect(0, 0, c.width, c.height);
-  g.fillStyle = "#eee"; g.font = "48px system-ui, sans-serif"; g.textAlign = "center"; g.textBaseline = "middle";
-  g.fillText(t, c.width / 2, c.height / 2);
-  const gl = xr.gl; gl.bindTexture(gl.TEXTURE_2D, xr.labelTex);
-  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, c);
+            (V > 1 ? `   v ${S.vAngles[state.v]}°` : "") + `   depth ${Math.abs(stereo) * STEP_DEG | 0}°`;
+  const gl = xr.gl;
+  if (t !== xr.labelText) {
+    xr.labelText = t;
+    const c = xr.labelCanvas, g = c.getContext("2d");
+    g.fillStyle = "#222"; g.fillRect(0, 0, c.width, c.height);
+    g.fillStyle = "#eee"; g.font = "46px system-ui, sans-serif"; g.textAlign = "center"; g.textBaseline = "middle";
+    g.fillText(t, c.width / 2, c.height / 2);
+    gl.bindTexture(gl.TEXTURE_2D, xr.labelTex);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, c);
+  }
+  const key = [xr.hover, xr.swap, xr.spin, state.layer].join();
+  if (key !== xr.panelKey) {
+    xr.panelKey = key;
+    const c = xr.panelCanvas, g = c.getContext("2d"), bw = c.width / PCOLS, bh = c.height / PROWS;
+    g.fillStyle = "#1b1b1f"; g.fillRect(0, 0, c.width, c.height);
+    g.font = "600 44px system-ui, sans-serif"; g.textAlign = "center"; g.textBaseline = "middle";
+    PANEL_BUTTONS.forEach((b, i) => {
+      const x = (i % PCOLS) * bw, y = Math.floor(i / PCOLS) * bh, dim = b.dim && b.dim(), on = b.on && b.on();
+      g.fillStyle = dim ? "#2a2a2e" : on ? "#b8322b" : i === xr.hover ? "#3d6fe0" : "#3a3a42";
+      g.beginPath(); g.roundRect(x + bw * 0.05, y + bh * 0.08, bw * 0.9, bh * 0.84, 22); g.fill();
+      g.fillStyle = dim ? "#666" : "#fff"; g.fillText(b.label, x + bw / 2, y + bh / 2);
+    });
+    gl.bindTexture(gl.TEXTURE_2D, xr.panelTex);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, c);
+  }
 }
 
-function vrNextLayer() {
-  if (S.layers.length < 2) return;
-  setLayer((state.layer + 1) % S.layers.length);
-  xr.want = [-1, -1];
+const TIP_JOINTS = ["index-finger-tip", "middle-finger-tip", "ring-finger-tip"];
+function jointPos(frame, hand, name) {
+  const j = hand.get(name), p = j && frame.getJointPose(j, xr.refSpace);
+  return p ? V3.of(p.transform.position) : null;
 }
 
 function vrInput(frame, dt) {
-  const ref = xr.refSpace;
+  const ref = xr.refSpace, L = xr.layout;
+  let hover = -1;
+  xr.dots = []; xr.cursors = [];
   for (const src of xr.session.inputSources) {
-    // thumbstick: x rotates (about 90 deg/s at full tilt), y tilts for 2-axis scans
+    const key = src.handedness;
+    // pointing ray (controllers and pinch-pointing hands): hover + cursor on the panel
+    const rp = frame.getPose(src.targetRaySpace, ref);
+    if (rp && L) {
+      const o = V3.of(rp.transform.position), d = V3.rot(rp.transform.orientation, [0, 0, -1]);
+      const hit = hitQuad(L.panel, o, d);
+      if (hit) { xr.cursors.push(hit.p); const b = buttonAt(hit); if (b >= 0) hover = b; }
+    }
+    if (src.hand && L) {
+      // hand joints as small dots, so you can see your hands
+      for (const j of src.hand.values()) {
+        const p = frame.getJointPose(j, ref);
+        if (p) xr.dots.push(V3.of(p.transform.position));
+      }
+      const hs = xr.hands.get(key) || { s: 1, fist: false };
+      xr.hands.set(key, hs);
+      // poke: index fingertip pushed through the panel
+      const tip = jointPos(frame, src.hand, "index-finger-tip");
+      if (tip) {
+        const n = V3.cross(L.panel.u, L.panel.v), s = V3.dot(V3.sub(tip, L.panel.c), n);
+        const proj = hitQuad(L.panel, tip, V3.mul(n, -1)) || hitQuad(L.panel, tip, n);
+        const b = proj ? buttonAt(proj) : -1;
+        if (b >= 0 && s < 0.05) hover = b;
+        if (hs.s > 0.008 && s <= 0.008 && s > -0.05 && b >= 0) pressButton(b);
+        hs.s = s; hs.tip = tip;
+      }
+      // fist (fingertips curled to the wrist) = grab; move the fist sideways to rotate
+      const wrist = jointPos(frame, src.hand, "wrist");
+      const tips = TIP_JOINTS.map(n => jointPos(frame, src.hand, n));
+      if (wrist && tips.every(Boolean)) {
+        const curl = Math.max(...tips.map(t => V3.dist(t, wrist)));
+        const fist = hs.fist ? curl < 0.125 : curl < 0.105;
+        if (fist && !hs.fist && !xr.drag) xr.drag = { kind: "wrist", src, start: wrist, h: state.h, v: state.v, moved: true };
+        if (!fist && hs.fist && xr.drag && xr.drag.src === src && xr.drag.kind === "wrist") xr.drag = null;
+        hs.fist = fist;
+      }
+    }
     const gp = src.gamepad;
-    if (gp) {
+    if (gp && !src.hand) {
+      // thumbstick: x rotates (about 90 deg/s at full tilt), y tilts on 2-axis scans
       const ax = gp.axes.length >= 4 ? [gp.axes[2], gp.axes[3]] : [gp.axes[0] || 0, gp.axes[1] || 0];
       if (Math.abs(ax[0]) > 0.15) {
         xr.stickAcc[0] += ax[0] * dt * 90 / STEP_DEG * HS;
@@ -919,68 +1060,103 @@ function vrInput(frame, dt) {
         const n = Math.trunc(xr.stickAcc[1]);
         if (n) { setV(state.v + n); xr.stickAcc[1] -= n; xr.want = [-1, -1]; }
       }
-      // A / X = next layer, B / Y = swap eyes (if depth looks inside-out)
-      const press = (i, fn) => { const b = gp.buttons[i], k = src.handedness + i, was = xr.buttons.get(k);
+      // A / X = next layer, B / Y = swap eyes
+      const press = (i, fn) => { const b = gp.buttons[i], k = key + i, was = xr.buttons.get(k);
         const now = !!(b && b.pressed); if (now && !was) fn(); xr.buttons.set(k, now); };
-      press(4, vrNextLayer);
+      press(4, () => vrLayer(1));
       press(5, () => { xr.swap = !xr.swap; xr.want = [-1, -1]; });
     }
   }
-  // grab (squeeze) or pinch/trigger and move sideways: half a metre = one full sweep
+  xr.hover = hover;
+  // dragging: half a metre of hand travel = one full sweep
   if (xr.drag) {
-    const pose = frame.getPose(xr.drag.space, ref);
-    if (pose) {
-      const p = pose.transform.position;
-      const dx = p.x - xr.drag.x, dy = p.y - xr.drag.y;
+    let p = null;
+    if (xr.drag.kind === "wrist") p = jointPos(frame, xr.drag.src.hand, "wrist");
+    else { const pose = frame.getPose(xr.drag.space, ref); p = pose && V3.of(pose.transform.position); }
+    if (p && L) {
+      const d = V3.sub(p, xr.drag.start), dx = V3.dot(d, L.r), dy = d[1];
       if (Math.abs(dx) > 0.01 || Math.abs(dy) > 0.01) xr.drag.moved = true;
       setH(xr.drag.h + Math.round(dx / 0.5 * H) * HS);
       if (V > 1) setV(xr.drag.v - Math.round(dy / 0.5 * V) * VS);
     }
   }
+  if (xr.spin && !xr.drag) {            // slow turntable, 30 deg/s; partial sweeps rock back and forth
+    xr.spinDir = xr.spinDir || 1;
+    xr.spinAcc += dt * 30 / STEP_DEG * HS * xr.spinDir;
+    const n = Math.trunc(xr.spinAcc);
+    if (n) {
+      xr.spinAcc -= n;
+      if (!S.wrap && (state.h + n > H - 1 || state.h + n < 0)) xr.spinDir = -xr.spinDir;
+      setH(state.h + n);
+    }
+  }
 }
 
-function vrStartDrag(e) {
-  const space = e.inputSource.gripSpace || e.inputSource.targetRaySpace;
+function vrSelectStart(e) {
+  const L = xr.layout, src = e.inputSource;
+  // pointing at the panel: click the button instead of starting a drag
+  const rp = e.frame.getPose(src.targetRaySpace, xr.refSpace);
+  if (rp && L) {
+    const hit = hitQuad(L.panel, V3.of(rp.transform.position), V3.rot(rp.transform.orientation, [0, 0, -1]));
+    if (hit) { pressButton(buttonAt(hit)); return; }
+  }
+  const hs = xr.hands.get(src.handedness);
+  if (hs && hs.fist) return;            // a fist is already grabbing
+  const space = src.gripSpace || src.targetRaySpace;
   const pose = e.frame.getPose(space, xr.refSpace);
   if (!pose) return;
-  const p = pose.transform.position;
-  xr.drag = { space, x: p.x, y: p.y, h: state.h, v: state.v, t: performance.now(), moved: false, src: e.inputSource };
+  xr.drag = { kind: "space", space, src, start: V3.of(pose.transform.position), h: state.h, v: state.v,
+              t: performance.now(), moved: false };
 }
-function vrEndDrag(e, isSelect) {
-  if (!xr.drag || xr.drag.src !== e.inputSource) return;
-  const tap = !xr.drag.moved && performance.now() - xr.drag.t < 350;
+function vrSelectEnd(e) {
+  if (!xr.drag || xr.drag.src !== e.inputSource || xr.drag.kind !== "space") return;
   xr.drag = null;
-  if (tap && isSelect) vrNextLayer();     // quick trigger / pinch tap = next layer
 }
 
 let lastT = 0;
 function vrFrame(t, frame) {
   const s = frame.session; s.requestAnimationFrame(vrFrame);
   const dt = lastT ? Math.min(0.1, (t - lastT) / 1000) : 0; lastT = t;
+  const pose = frame.getViewerPose(xr.refSpace);
+  if (!pose) return;
+  if (!xr.layout) vrLayout(pose);
   vrInput(frame, dt);
   const [l, r] = eyeFrames();
   vrUpload(0, l); vrUpload(1, r);
-  vrLabel();
-  const pose = frame.getViewerPose(xr.refSpace);
-  if (!pose) return;
-  const gl = xr.gl, layer = s.renderState.baseLayer, L = xr.loc;
+  vrTextures();
+  const gl = xr.gl, layer = s.renderState.baseLayer, Lc = xr.loc, Ly = xr.layout;
   gl.bindFramebuffer(gl.FRAMEBUFFER, layer.framebuffer);
+  gl.enable(gl.DEPTH_TEST);
   gl.clearColor(0.09, 0.09, 0.1, 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-  gl.useProgram(xr.prog); gl.uniform1i(L.tex, 0); gl.activeTexture(gl.TEXTURE0);
-  const draw = (buf, texture) => {
+  gl.useProgram(xr.prog); gl.uniform1i(Lc.tex, 0); gl.activeTexture(gl.TEXTURE0);
+  const bind = buf => {
     gl.bindBuffer(gl.ARRAY_BUFFER, buf);
-    gl.enableVertexAttribArray(L.p); gl.vertexAttribPointer(L.p, 3, gl.FLOAT, false, 20, 0);
-    gl.enableVertexAttribArray(L.t); gl.vertexAttribPointer(L.t, 2, gl.FLOAT, false, 20, 12);
-    gl.bindTexture(gl.TEXTURE_2D, texture); gl.drawArrays(gl.TRIANGLES, 0, 6);
+    gl.enableVertexAttribArray(Lc.p); gl.vertexAttribPointer(Lc.p, 3, gl.FLOAT, false, 20, 0);
+    gl.enableVertexAttribArray(Lc.t); gl.vertexAttribPointer(Lc.t, 2, gl.FLOAT, false, 20, 12);
   };
+  const draw = (q, texture) => { bind(q.buf); gl.bindTexture(gl.TEXTURE_2D, texture); gl.drawArrays(gl.TRIANGLES, 0, 6); };
+  // hand-joint dots and panel cursors, rebuilt every frame
+  const pn = V3.mul(V3.cross(Ly.panel.u, Ly.panel.v), 0.002);
+  const dots = xr.dots.map(c => ({ c, u: Ly.r, v: Ly.up, w: 0.007, h: 0.007 }))
+    .concat(xr.cursors.map(c => ({ c: V3.add(c, pn), u: Ly.panel.u, v: Ly.panel.v, w: 0.012, h: 0.012 })));
+  const dyn = new Float32Array(Math.max(1, dots.length) * 30);
+  dots.forEach((q, i) => quadVerts(q, dyn, i * 30));
+  gl.bindBuffer(gl.ARRAY_BUFFER, xr.dynBuf); gl.bufferData(gl.ARRAY_BUFFER, dyn, gl.STREAM_DRAW);
+  const nHand = xr.dots.length;
   pose.views.forEach((view, i) => {
     const vp = layer.getViewport(view);
     gl.viewport(vp.x, vp.y, vp.width, vp.height);
-    gl.uniformMatrix4fv(L.P, false, view.projectionMatrix);
-    gl.uniformMatrix4fv(L.V, false, view.transform.inverse.matrix);
+    gl.uniformMatrix4fv(Lc.P, false, view.projectionMatrix);
+    gl.uniformMatrix4fv(Lc.V, false, view.transform.inverse.matrix);
     const eye = view.eye === "right" ? 1 : view.eye === "left" ? 0 : Math.min(i, 1);
-    draw(xr.photo, xr.tex[eye]);
-    draw(xr.labelQuad, xr.labelTex);
+    draw(Ly.photo, xr.tex[eye]);
+    draw(Ly.label, xr.labelTex);
+    draw(Ly.panel, xr.panelTex);
+    if (dots.length) {
+      bind(xr.dynBuf);
+      gl.bindTexture(gl.TEXTURE_2D, xr.dotTex); gl.drawArrays(gl.TRIANGLES, 0, nHand * 6);
+      gl.bindTexture(gl.TEXTURE_2D, xr.cursorTex); gl.drawArrays(gl.TRIANGLES, nHand * 6, (dots.length - nHand) * 6);
+    }
   });
   window.vrFrames = (window.vrFrames || 0) + 1;   // read by tests
 }
@@ -990,14 +1166,11 @@ async function enterVR() {
   const session = await navigator.xr.requestSession("immersive-vr", { optionalFeatures: ["local-floor", "hand-tracking"] });
   vrInit(session);
   try { xr.refSpace = await session.requestReferenceSpace("local-floor"); }
-  catch (e) {  // no floor: put the eye-height origin at 1.45 m below the head
-    xr.refSpace = (await session.requestReferenceSpace("local"))
-      .getOffsetReferenceSpace(new XRRigidTransform({ x: 0, y: -1.45, z: 0 }));
-  }
-  session.addEventListener("selectstart", vrStartDrag);
-  session.addEventListener("squeezestart", vrStartDrag);
-  session.addEventListener("selectend", e => vrEndDrag(e, true));
-  session.addEventListener("squeezeend", e => vrEndDrag(e, false));
+  catch (e) { xr.refSpace = await session.requestReferenceSpace("local"); }
+  session.addEventListener("selectstart", vrSelectStart);
+  session.addEventListener("squeezestart", vrSelectStart);
+  session.addEventListener("selectend", vrSelectEnd);
+  session.addEventListener("squeezeend", vrSelectEnd);
   session.addEventListener("end", () => { xr = null; lastT = 0; vrBtn.textContent = "Enter VR"; show(); });
   vrBtn.textContent = "Exit VR";
   lastT = 0;
