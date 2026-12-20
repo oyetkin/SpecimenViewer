@@ -10,12 +10,31 @@ closed surface with no fog.
 pip install -r requirements.txt
 python train_sdf.py ../examples/360_scan_purple_flower -out runs/purple_flower --reverse
 python render_sdf.py runs/purple_flower        # views/grid.jpg, grid_shaded.jpg, orbit.mp4
-python -m http.server -d runs/purple_flower    # then open viewer.html?src=mesh.glb (copy viewer.html there)
+python export_mesh.py runs/purple_flower --crop # mesh_cropped.ply / .glb with the mount trimmed
 ```
 
 Each run writes `mesh.ply` (full resolution), `mesh.glb` (decimated for the browser), `model.pt`,
 `meta.json` (refined rig, held-out PSNR, log), `test/` (held-out photo | render) and
 `progress_*.jpg`.
+
+## Purple flower result (`results/purple_flower/`)
+
+`--reverse`, 6000 steps, 192³ grid, about 75 minutes on 4 CPU cores. Held-out PSNR **30.7 dB**
+over 32 frames never used in training (`test/`: photo left, render right).
+
+* `views/grid.jpg`, `views/grid_shaded.jpg`: spin 0-300° × camera elevation -30° to +85°
+  (the scan only covered about -4°); colour and shaded geometry.
+* `views/orbit.mp4`: one turn with the camera bobbing between -20° and +50°.
+* `mesh_cropped.glb` / `.ply`: clay mount cut to a cylinder plinth (auto crop), watertight.
+  `mesh.glb` / `.ply`: everything inside the box.
+* `viewer.html`: serve the folder (`python -m http.server -d results/purple_flower`) and open
+  `viewer.html?src=mesh_cropped.glb`.
+* `model.pt` (130 MB) is too large for GitHub; it is kept in the project files.
+
+Free-viewpoint renders use `python render_sdf.py RUN` (auto crop, `--crop R Y`, `--no_crop`).
+For viewpoints above or below the scanned height, the view direction given to the colour network
+is clamped to the photographed band, otherwise view-dependent colour is extrapolated and goes dark.
+`python export_mesh.py RUN --crop` writes the cropped mesh.
 
 ## How it works
 
