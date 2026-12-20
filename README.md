@@ -2,7 +2,7 @@
 
 `pack360.py` packs turntable / multi-layer specimen scans into a single self-contained HTML viewer (drag to rotate, switch layers, WebXR stereo mode for VR headsets).
 
-**Live demos:** [seedling](https://oyetkin.github.io/SpecimenViewer/) · [purple flower](https://oyetkin.github.io/SpecimenViewer/360_scan_purple_flower.html)
+**Live demos:** [seedling](https://oyetkin.github.io/SpecimenViewer/) · [purple flower](https://oyetkin.github.io/SpecimenViewer/360_scan_purple_flower.html) · [white flower](https://oyetkin.github.io/SpecimenViewer/360_scan_white_flower.html) · [flower bud](https://oyetkin.github.io/SpecimenViewer/360_scan_flower_bud.html) · [LED](https://oyetkin.github.io/SpecimenViewer/360_scan_led.html)
 
 ## Requirements
 
@@ -36,6 +36,7 @@ Every viewer has an **Enter VR** button (WebXR, no app needed). Each eye gets a 
 |---|---|---|
 | Rotate | Hold trigger or grip and move sideways, or thumbstick left/right | Pinch (away from the panel) and move sideways |
 | Resize | Both triggers and pull apart / together, thumbstick up/down (single-axis scans) | Pinch with both hands and pull apart / together |
+| Move the panel or the photo | Point at the bar above the panel (or the caption under the photo), hold the trigger and move | Point at the bar or caption, pinch and move |
 | Look around the specimen | Move your head sideways (head tracking, ±24 frames; `-head_frames`) | same |
 | Panel: layers, swap eyes, depth −/+, size −/+, spin, recenter, reset size, head tracking on/reversed/off (starts reversed; `-head_forward`), exit | Point and pull the trigger | Poke a button with your fingertip, or point and pinch |
 

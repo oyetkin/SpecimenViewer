@@ -878,7 +878,7 @@ const PANEL_BUTTONS = [
   { label: "Size −", act: () => vrSize(1 / 1.25) },
   { label: "Size +", act: () => vrSize(1.25) },
   { label: "Spin", act: () => { xr.spin = !xr.spin; }, on: () => xr.spin },
-  { label: "Recenter", act: () => { xr.layout = null; } },
+  { label: "Recenter", act: () => { xr.layout = null; xr.recentered = true; } },
   { label: "Reset size", act: () => vrSize(0) },
   { label: "", text: () => ["Head: off", "Head: on", "Head: rev"][xr.headMode], act: () => { xr.headMode = (xr.headMode + 1) % 3; },
     on: () => xr.headMode > 0 },
@@ -924,12 +924,12 @@ function vrInit(session) {
   const label = document.createElement("canvas"); label.width = 1024; label.height = 96;
   const panel = document.createElement("canvas"); panel.width = 1024; panel.height = 548;
   xr = {
-    session, gl, prog, swap: S.swapEyes !== false, spin: false, layout: null, scale: 1, drags: new Map(), pinch2: null,
+    session, gl, prog, swap: S.swapEyes !== false, spin: false, layout: null, scale: 1, drags: new Map(), moves: new Map(), pinch2: null, settle: 0,
     headMode: S.headFrames > 0 ? (S.headReverse === false ? 1 : 2) : 0, headOff: 0,
     tex: [tex(), tex()], shownIdx: [-1, -1], want: [-1, -1],
     labelTex: tex(), labelCanvas: label, labelText: "",
     panelTex: tex(), panelCanvas: panel, panelKey: "", hover: -1,
-    dotTex: tex([90, 220, 255, 255]), cursorTex: tex([255, 255, 255, 255]),
+    dotTex: tex([90, 220, 255, 255]), handleTex: tex([110, 110, 120, 255]), cursorTex: tex([255, 255, 255, 255]),
     dynBuf: gl.createBuffer(), dots: [], cursors: [],
     refSpace: null, stickAcc: [0, 0], spinAcc: 0, buttons: new Map(), hands: new Map(), lastPress: 0,
     loc: { p: gl.getAttribLocation(prog, "p"), t: gl.getAttribLocation(prog, "t"),
@@ -948,8 +948,8 @@ function quadVerts(q, out, o = 0) {
   for (const [p, s, t] of vs) { out[o++] = p[0]; out[o++] = p[1]; out[o++] = p[2]; out[o++] = s; out[o++] = t; }
   return o;
 }
-function quadBuffer(q) {
-  const gl = xr.gl, b = gl.createBuffer(), a = new Float32Array(30);
+function quadBuffer(q, old) {             // reuses the old quad's GL buffer when given
+  const gl = xr.gl, b = (old && old.buf) || gl.createBuffer(), a = new Float32Array(30);
   quadVerts(q, a); gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, a, gl.STATIC_DRAW);
   q.buf = b; return q;
 }
@@ -990,16 +990,22 @@ function vrLayout(pose) {
   xr.layout = {
     r, up, f,
     photoC, photo: null, label: null,
-    panel: quadBuffer({ c: V3.add(V3.add(head, V3.mul(f, 0.42)), [0, -0.38, 0]), u: r, v: pv, w: 0.28, h: 0.15 }),
+    pv, panelC: V3.add(V3.add(head, V3.mul(f, 0.42)), [0, -0.38, 0]), panel: null, handle: null,
   };
   vrPhotoGeometry();
+  vrPanelGeometry();
+}
+function vrPanelGeometry() {             // panel plus the grab bar along its top edge
+  const L = xr.layout, w = 0.28, h = 0.15;
+  L.panel = quadBuffer({ c: L.panelC, u: L.r, v: L.pv, w, h }, L.panel);
+  L.handle = quadBuffer({ c: V3.add(L.panelC, V3.mul(L.pv, h / 2 + 0.02)), u: L.r, v: L.pv, w: w * 0.6, h: 0.03 }, L.handle);
 }
 function vrPhotoGeometry() {             // photo 0.8 m tall at size 1, label just under it
   const L = xr.layout;
   if (!L) return;
   const ph = 0.8 * xr.scale, pw = ph * S.width / S.height;
-  L.photo = quadBuffer({ c: L.photoC, u: L.r, v: L.up, w: pw, h: ph });
-  L.label = quadBuffer({ c: V3.add(L.photoC, [0, -ph / 2 - 0.06, 0]), u: L.r, v: L.up, w: 0.75, h: 0.07 });
+  L.photo = quadBuffer({ c: L.photoC, u: L.r, v: L.up, w: pw, h: ph }, L.photo);
+  L.label = quadBuffer({ c: V3.add(L.photoC, [0, -ph / 2 - 0.06, 0]), u: L.r, v: L.up, w: 0.75, h: 0.07 }, L.label);
 }
 
 function vrUpload(eye, idx) {          // fetch the decoded frame and put it on that eye's texture
@@ -1016,13 +1022,13 @@ function vrUpload(eye, idx) {          // fetch the decoded frame and put it on 
 
 function vrTextures() {
   const t = `${S.layers[state.layer].name}   ${(+S.hAngles[viewH()]).toFixed(1)}°` +
-            (V > 1 ? `   v ${S.vAngles[state.v]}°` : "") + `   depth ${Math.abs(stereo) * STEP_DEG | 0}°`;
+            (V > 1 ? `   v ${S.vAngles[state.v]}°` : "") + `   depth ${Math.abs(stereo) * STEP_DEG | 0}°   ✥ grab to move`;
   const gl = xr.gl;
   if (t !== xr.labelText) {
     xr.labelText = t;
     const c = xr.labelCanvas, g = c.getContext("2d");
     g.fillStyle = "#222"; g.fillRect(0, 0, c.width, c.height);
-    g.fillStyle = "#eee"; g.font = "46px system-ui, sans-serif"; g.textAlign = "center"; g.textBaseline = "middle";
+    g.fillStyle = "#eee"; g.font = "38px system-ui, sans-serif"; g.textAlign = "center"; g.textBaseline = "middle";
     g.fillText(t, c.width / 2, c.height / 2);
     gl.bindTexture(gl.TEXTURE_2D, xr.labelTex);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, c);
@@ -1061,6 +1067,8 @@ function vrInput(frame, dt) {
       const o = V3.of(rp.transform.position), d = V3.rot(rp.transform.orientation, [0, 0, -1]);
       const hit = hitQuad(L.panel, o, d);
       if (hit) { xr.cursors.push(hit.p); const b = buttonAt(hit); if (b >= 0) hover = b; }
+      const hb = hitQuad(L.handle, o, d) || hitQuad(L.label, o, d);
+      if (hb) { xr.cursors.push(hb.p); hover = -2; }
     }
     if (src.hand && L) {
       // hand joints as small dots, so you can see your hands
@@ -1106,6 +1114,12 @@ function vrInput(frame, dt) {
     }
   }
   xr.hover = hover;
+  for (const mv of xr.moves.values()) {   // grabbed panel or photo follows the hand
+    const pose = frame.getPose(mv.space, ref);
+    if (!pose || !L) continue;
+    const c = V3.add(V3.of(pose.transform.position), mv.offset);
+    if (mv.what === "panel") { L.panelC = c; vrPanelGeometry(); } else { L.photoC = c; vrPhotoGeometry(); }
+  }
   // one hand dragging: half a metre of travel = one full sweep.
   // two hands (pinch, trigger, grip or fist): pull apart / together to resize, as in GlobeVisualizer.
   const pos = new Map();
@@ -1147,7 +1161,18 @@ function vrSelectStart(e) {
   // pointing at the panel: click the button instead of starting a drag
   const rp = e.frame.getPose(src.targetRaySpace, xr.refSpace);
   if (rp && L) {
-    const hit = hitQuad(L.panel, V3.of(rp.transform.position), V3.rot(rp.transform.orientation, [0, 0, -1]));
+    const o = V3.of(rp.transform.position), d = V3.rot(rp.transform.orientation, [0, 0, -1]);
+    // grab bars: the bar above the panel moves the panel, the caption bar under the photo moves the photo
+    const grab = hitQuad(L.handle, o, d) ? "panel" : hitQuad(L.label, o, d) ? "photo" : null;
+    if (grab) {
+      const space = src.gripSpace || src.targetRaySpace, gp = e.frame.getPose(space, xr.refSpace);
+      if (gp) {
+        const c = grab === "panel" ? L.panelC : L.photoC;
+        xr.moves.set(src, { what: grab, space, offset: V3.sub(c, V3.of(gp.transform.position)) });
+      }
+      return;
+    }
+    const hit = hitQuad(L.panel, o, d);
     if (hit) { pressButton(buttonAt(hit)); return; }
   }
   const space = src.gripSpace || src.targetRaySpace;
@@ -1165,17 +1190,28 @@ function vrEndDragOf(src) {
   for (const d of xr.drags.values()) { d.h = state.h; d.v = state.v; d.restart = true; }
 }
 function vrSelectEnd(e) {
+  xr.moves.delete(e.inputSource);
   const d = xr.drags.get(e.inputSource);
   if (d && d.kind === "space") vrEndDragOf(e.inputSource);
 }
 
+function renderEmpty(s, frame) {
+  const gl = xr.gl;
+  gl.bindFramebuffer(gl.FRAMEBUFFER, s.renderState.baseLayer.framebuffer);
+  gl.clearColor(0.09, 0.09, 0.1, 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+}
 let lastT = 0;
 function vrFrame(t, frame) {
   const s = frame.session; s.requestAnimationFrame(vrFrame);
   const dt = lastT ? Math.min(0.1, (t - lastT) / 1000) : 0; lastT = t;
   const pose = frame.getViewerPose(xr.refSpace);
   if (!pose) return;
-  if (!xr.layout) vrLayout(pose);
+  // place the scene only after head tracking has settled (the first poses can be off),
+  // or straight away on Recenter
+  if (!xr.layout) {
+    if (++xr.settle < 30 && !xr.recentered) { renderEmpty(s, frame); return; }
+    vrLayout(pose);
+  }
   vrInput(frame, dt);
   // head tracking: step around the specimen as the head moves sideways (true parallax angle),
   // limited to +/- headFrames/2 frames around the dragged angle
@@ -1216,6 +1252,7 @@ function vrFrame(t, frame) {
     draw(Ly.photo, xr.tex[eye]);
     draw(Ly.label, xr.labelTex);
     draw(Ly.panel, xr.panelTex);
+    draw(Ly.handle, xr.handleTex);
     if (dots.length) {
       bind(xr.dynBuf);
       gl.bindTexture(gl.TEXTURE_2D, xr.dotTex); gl.drawArrays(gl.TRIANGLES, 0, nHand * 6);
