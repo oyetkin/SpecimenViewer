@@ -29,6 +29,10 @@ python pack360.py examples/2018_heart/katman1B examples/2018_heart/katman2B -out
 
 ## VR
 
+![The LED scan in VR mode: the photo, the control panel and the page links](docs/vr_led.jpg)
+
+*VR mode on the [LED scan](https://oyetkin.github.io/SpecimenViewer/360_scan_led.html), one eye's view (captured in Meta's Quest 3 emulator).*
+
 Every viewer has an **Enter VR** button (WebXR, no app needed). Each eye gets a real photo a few degrees apart
 (`-stereo_deg`), so the specimen appears in stereo. Eyes start swapped; use the panel's Swap eyes (or `-noswap`) if depth looks inside-out.
 
