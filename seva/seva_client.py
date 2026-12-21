@@ -52,6 +52,16 @@ def rz(a):
     return np.array([[c, -s, 0], [s, c, 0], [0, 0, 1]])
 
 
+def exposure_gain(files):
+    """Per-frame brightness gain, same rule as gaussian_splatting/turntable.normalize_exposure."""
+    f = np.stack([np.asarray(Image.open(p).convert("RGB")) for p in files]).astype(np.float32)
+    med = np.median(f, 0)
+    lit = med.mean(2) > 25
+    gain = np.median((f[:, lit] / np.maximum(med[lit], 1)).reshape(len(f), -1), 1)
+    print(f"exposure gain per frame: {gain.min():.3f} .. {gain.max():.3f}")
+    return gain
+
+
 class Rig:
     def __init__(self, meta, W, H, fov_deg=11.0):
         self.W, self.H = W, H
@@ -85,12 +95,19 @@ def cmd_build(a):
     in_idx = np.linspace(0, n, a.inputs, endpoint=False).round().astype(int)
     spacing = n / a.inputs
     spec = {"inputs": [], "rings": [], "options": json.loads(a.options), "seed": a.seed,
-            "source": {"folder": a.folder, "reverse": a.reverse, "meta": meta, "input_frames": in_idx.tolist()}}
+            "source": {"folder": a.folder, "reverse": a.reverse, "normalize_exposure": a.normalize_exposure, "meta": meta, "input_frames": in_idx.tolist()}}
     buf = io.BytesIO()
+    gain = exposure_gain(files) if a.normalize_exposure else None
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_STORED) as z:
         for j, k in enumerate(in_idx):
             name = f"inputs/{j:03d}.png"
-            z.write(files[k], name)
+            if gain is None:
+                z.write(files[k], name)
+            else:
+                im = np.asarray(Image.open(files[k]).convert("RGB")).astype(np.float32) / gain[k]
+                b = io.BytesIO()
+                Image.fromarray(np.clip(im + 0.5, 0, 255).astype(np.uint8)).save(b, "PNG")
+                z.writestr(name, b.getvalue())
             spec["inputs"].append({"file": name, "frame": int(k), "c2w": rig.c2w(k * rig.step).tolist(),
                                    "K": rig.K().tolist()})
         if a.holdout:
@@ -153,6 +170,7 @@ def main():
     b.add_argument("--meta", required=True, help="meta.json from a splat run (rig values)")
     b.add_argument("--reverse", action="store_true")
     b.add_argument("--fov", type=float, default=11.0)
+    b.add_argument("--normalize_exposure", action="store_true", help="divide out per-frame brightness flicker")
     b.add_argument("--inputs", type=int, default=32)
     b.add_argument("--rings", nargs="*", default=["up20:20:40", "up40:40:40", "up60:60:40", "down25:-25:40"])
     b.add_argument("--holdout", type=int, default=8)

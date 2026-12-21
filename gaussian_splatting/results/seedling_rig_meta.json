@@ -1,0 +1,25 @@
+{
+ "folder": "../examples/360tarama1",
+ "frames": 256,
+ "size": [
+  210,
+  280
+ ],
+ "iters": 1200,
+ "gaussians": 20103,
+ "per_turn_detected": 258.04308615664627,
+ "per_turn_refined": 257.3214650962602,
+ "elev_deg": -2.7632930476066435,
+ "tilt_deg": 5.138451631004027,
+ "axis_x": 0.018818838521838188,
+ "test_psnr": 28.18815904855728,
+ "seconds": 426.09028363227844,
+ "sharpness_weighting": true,
+ "reverse": true,
+ "holdout": 8,
+ "normalize_exposure": true,
+ "extra_views": null,
+ "extra_count": 0,
+ "extra_prob": 0,
+ "extra_weight": 0.5
+}

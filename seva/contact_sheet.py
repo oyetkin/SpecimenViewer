@@ -13,7 +13,7 @@ import os
 import numpy as np
 from PIL import Image, ImageDraw
 
-from seva_client import list_frames
+from seva_client import exposure_gain, list_frames
 
 
 def psnr(a, b):
@@ -33,12 +33,20 @@ def main():
     files = list_frames(a.folder)
     if a.reverse:
         files = files[::-1]
+    gain = exposure_gain(files) if spec.get("source", {}).get("normalize_exposure") else None
+
+    def photo(k):
+        im = Image.open(files[k]).convert("RGB")
+        if gain is None:
+            return im
+        return Image.fromarray(np.clip(np.asarray(im, np.float32) / gain[k] + 0.5, 0, 255).astype(np.uint8))
+
     tw, th = a.tile, a.tile * 4 // 3
     rows, labels, scores = [], [], {}
     for ring in spec["rings"]:
         gen = sorted(glob.glob(os.path.join(a.run, ring["name"], "*.png")))
         if ring["name"] == "holdout":
-            real = [Image.open(files[k]).convert("RGB") for k in ring["frames"]]
+            real = [photo(k) for k in ring["frames"]]
             g = [Image.open(f).convert("RGB") for f in gen]
             s = [psnr(r.resize(x.size, Image.BICUBIC), x) for r, x in zip(real, g)]
             scores["holdout_psnr"] = [round(v, 2) for v in s]
