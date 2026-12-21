@@ -226,9 +226,12 @@ def api():
         check(request)
         fc = modal.FunctionCall.from_id(call_id)
         try:
-            data = fc.get(timeout=0)
-        except TimeoutError:
+            # timeout=0 can report "not ready" even for a finished call, so wait a little
+            data = fc.get(timeout=20)
+        except (TimeoutError, modal.exception.TimeoutError):
             return Response(status_code=202, content=b"running")
+        except Exception as e:                   # failed or cancelled: say why instead of hanging
+            return Response(status_code=500, content=f"{type(e).__name__}: {e}".encode())
         return Response(content=data, media_type="application/zip")
 
     @web.post("/cancel/{call_id}")
