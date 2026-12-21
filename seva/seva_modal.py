@@ -100,7 +100,7 @@ DEFAULT_OPTIONS = {
 
 @app.cls(gpu=GPU, image=gpu_image, volumes={CACHE: cache_vol},
          secrets=[modal.Secret.from_name("huggingface")],
-         timeout=60 * 60, scaledown_window=30, max_containers=1, retries=0,
+         timeout=2 * 60 * 60, scaledown_window=30, max_containers=4, retries=0,
          memory=32768, cpu=8.0)
 class Seva:
     @modal.enter()
