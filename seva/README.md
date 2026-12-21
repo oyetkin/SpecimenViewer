@@ -44,3 +44,30 @@ SEVA_URL=https://<workspace>--seva-views-api.modal.run SEVA_API_KEY=... \
 A ring `name:elev:count` is `count` views evenly around the turntable at `elev` degrees above
 (positive) or below the capture height. `--holdout N` adds views at the capture height through N
 real frames that SEVA does not get, so its output can be scored against photographs.
+
+## Results: purple flower (2026-12-21)
+
+SEVA inputs: 32 of the 256 photos (every 8th, `--reverse`), cameras from the refined splat rig.
+GPU: one A100 80 GB on Modal. Full job (168 views) 32 min, about $1.35; model load 20-40 s.
+
+| | held-out score |
+|---|---|
+| Pilot 1, SEVA's two-pass `interp` (semi-dense default) | 19.6 dB vs photos: 6 of 8 views invent a different flower (only 2 anchors) |
+| Pilot 2 / full run, single pass `gt-nearest`, T=44 (every chunk sees all 32 photos) | 29.3 dB vs photos |
+
+Views: +20 deg looks faithful. +40 and +60 deg are smooth along each ring but invent the flower's
+shape from above (petal count and outline drift), as expected for never-photographed regions.
+`results/flower_seva_views.jpg`, `results/flower_seva_rings.mp4`, failure: `results/failure_pilot1_interp.jpg`.
+
+Splats (7000 steps, half res, CPU; synthetic views on 30% of steps at weight 0.5):
+
+| run | held-out photos | from above (+40/+60) |
+|---|---|---|
+| A photos only | 32.35 dB | spiky shards over the base, petal tops transparent |
+| B photos + SEVA +20 ring (40 views) | 31.19 dB | best: fewer shards, petal interiors filled, flower shape kept |
+| C photos + all SEVA rings (160 views) | 31.81 dB | cleanest base, but petals blurred into SEVA's averaged guesses |
+
+`results/flower_splat_compare.jpg` (rows = elevation, A/B/C per spin angle) and
+`results/flower_splat_orbits.mp4` (A | B | C, orbit swinging +-50 deg). The ~0.5-1 dB drop on
+held-out photos is within the spread one would expect between two training runs but consistent
+in both SEVA runs, so treat it as a small real cost at the capture height.

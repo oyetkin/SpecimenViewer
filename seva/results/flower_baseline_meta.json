@@ -1,0 +1,24 @@
+{
+ "folder": "../examples/360_scan_purple_flower",
+ "frames": 256,
+ "size": [
+  210,
+  280
+ ],
+ "iters": 7000,
+ "gaussians": 82731,
+ "per_turn_detected": 259.2378529187488,
+ "per_turn_refined": 259.7146314223036,
+ "elev_deg": -4.9587796629054335,
+ "tilt_deg": -1.7436213634914333,
+ "axis_x": 0.00989860575646162,
+ "test_psnr": 32.35003101825714,
+ "seconds": 6403.878342866898,
+ "sharpness_weighting": true,
+ "reverse": true,
+ "holdout": 8,
+ "extra_views": null,
+ "extra_count": 0,
+ "extra_prob": 0,
+ "extra_weight": 0.5
+}
