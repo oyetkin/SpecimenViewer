@@ -110,4 +110,10 @@ Rings as video: [results/seedling_seva_rings.mp4](results/seedling_seva_rings.mp
 
 Both SEVA runs leave a pale haze where SEVA's backdrop was learned as splats.
 
+Artifact count: visible needle splats (opacity > 0.2, longest axis > 0.05 scene units and 8x the
+middle axis) drop from 244 (photos only) to 161 (+20/+40) and 123 (all rings); for the flower
+from 106 to 81 and 36. Photos only (left) vs all rings (right), from above:
+
+![Seedling, photos only vs all SEVA rings](results/seedling_photos_vs_seva_side_by_side.jpg)
+
 ![Seedling splats with and without SEVA views](results/seedling_splat_compare.jpg)

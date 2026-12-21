@@ -129,6 +129,52 @@ def cmd_build(a):
           f"{len(buf.getvalue()) / 1e6:.1f} MB")
 
 
+def cmd_grid(a):
+    """Jobs for a view grid: azimuths at real frame indices (so column 0 elevation 0 is a photo),
+    several elevations. Targets are ordered column by column (all elevations of one azimuth next
+    to each other) so each SEVA chunk renders a small vertical stack together and neighbouring
+    rows agree, which matters when a viewer switches rows with head movement."""
+    files = list_frames(a.folder)
+    if a.reverse:
+        files = files[::-1]
+    meta = json.load(open(a.meta))
+    W, H = Image.open(files[0]).size
+    rig = Rig(meta, W, H, a.fov)
+    n = len(files)
+    step_deg = math.degrees(rig.step)
+    frames = list(range(a.frame_start, a.frame_stop, a.frame_every))
+    elevs = [round(e * step_deg, 4) if a.elev_in_steps else e for e in a.elevations]
+    in_idx = np.linspace(0, n, a.inputs, endpoint=False).round().astype(int)
+    gain = exposure_gain(files) if a.normalize_exposure else None
+    cols = [frames[i::a.jobs] for i in range(a.jobs)] if a.split == "azimuth" else [frames] * a.jobs
+    rows = [elevs] * a.jobs if a.split == "azimuth" else [elevs[i::a.jobs] for i in range(a.jobs)]
+    print(f"step {step_deg:.3f} deg; {len(frames)} azimuths x {len(elevs)} elevations = {len(frames) * len(elevs)} views "
+          f"in {a.jobs} jobs; elevations {elevs}")
+    for j in range(a.jobs):
+        targets = [{"c2w": rig.c2w(k * rig.step, e).tolist(), "K": rig.K().tolist(), "frame": k, "elev": e}
+                   for k in cols[j] for e in rows[j]]
+        spec = {"inputs": [], "rings": [{"name": "grid", "targets": targets}], "options": json.loads(a.options),
+                "seed": a.seed, "source": {"folder": a.folder, "reverse": a.reverse, "meta": meta,
+                                           "normalize_exposure": a.normalize_exposure, "input_frames": in_idx.tolist(),
+                                           "step_deg": step_deg}}
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w", zipfile.ZIP_STORED) as z:
+            for i, k in enumerate(in_idx):
+                name = f"inputs/{i:03d}.png"
+                im = np.asarray(Image.open(files[k]).convert("RGB")).astype(np.float32)
+                if gain is not None:
+                    im = im / gain[k]
+                b = io.BytesIO()
+                Image.fromarray(np.clip(im + 0.5, 0, 255).astype(np.uint8)).save(b, "PNG")
+                z.writestr(name, b.getvalue())
+                spec["inputs"].append({"file": name, "frame": int(k), "c2w": rig.c2w(k * rig.step).tolist(),
+                                       "K": rig.K().tolist()})
+            z.writestr("cameras.json", json.dumps(spec))
+        out = f"{a.out}_{j}.zip"
+        open(out, "wb").write(buf.getvalue())
+        print(f"{out}: {len(targets)} targets")
+
+
 def _req(url, key, data=None, method=None):
     req = urllib.request.Request(url, data=data, method=method or ("POST" if data is not None else "GET"),
                                  headers={"Authorization": f"Bearer {key}", "Content-Type": "application/zip"})
@@ -177,6 +223,23 @@ def main():
     b.add_argument("--seed", type=int, default=23)
     b.add_argument("--options", default="{}", help='SEVA option overrides as JSON, e.g. \'{"T": 44, "use_traj_prior": false, "chunk_strategy": "gt-nearest"}\'')
     b.add_argument("--out", default="job.zip")
+    gr = sub.add_parser("grid")
+    gr.add_argument("folder")
+    gr.add_argument("--meta", required=True)
+    gr.add_argument("--reverse", action="store_true")
+    gr.add_argument("--normalize_exposure", action="store_true")
+    gr.add_argument("--fov", type=float, default=11.0)
+    gr.add_argument("--inputs", type=int, default=32)
+    gr.add_argument("--frame_start", type=int, default=0)
+    gr.add_argument("--frame_stop", type=int, required=True)
+    gr.add_argument("--frame_every", type=int, default=1)
+    gr.add_argument("--elevations", type=float, nargs="+", required=True)
+    gr.add_argument("--elev_in_steps", action="store_true", help="elevations are multiples of the turntable step")
+    gr.add_argument("--jobs", type=int, default=1)
+    gr.add_argument("--split", choices=["azimuth", "elevation"], default="azimuth")
+    gr.add_argument("--options", default='{"T": 44, "use_traj_prior": false, "chunk_strategy": "gt-nearest"}')
+    gr.add_argument("--seed", type=int, default=23)
+    gr.add_argument("--out", required=True)
     r = sub.add_parser("run")
     r.add_argument("job")
     r.add_argument("--out", required=True)
@@ -184,7 +247,7 @@ def main():
     r.add_argument("--poll", type=float, default=15)
     r.add_argument("--max_wait", type=float, default=3600)
     a = p.parse_args()
-    {"build": cmd_build, "run": cmd_run}[a.cmd](a)
+    {"build": cmd_build, "grid": cmd_grid, "run": cmd_run}[a.cmd](a)
 
 
 if __name__ == "__main__":
