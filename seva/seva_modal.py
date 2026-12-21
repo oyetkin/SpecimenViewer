@@ -91,10 +91,23 @@ DEFAULT_OPTIONS = {
 
 @app.cls(gpu=GPU, image=gpu_image, volumes={CACHE: cache_vol},
          secrets=[modal.Secret.from_name("huggingface")],
-         timeout=60 * 60, scaledown_window=30, max_containers=1)
+         timeout=60 * 60, scaledown_window=30, max_containers=1, retries=0,
+         memory=32768, cpu=8.0)
 class Seva:
     @modal.enter()
     def load(self):
+        # A crash here makes Modal restart the container over and over while the call stays
+        # pending, so catch it, record the traceback where /status can show it, and fail the
+        # job instead.
+        self.load_error = None
+        try:
+            self._load()
+        except Exception:
+            import traceback
+            self.load_error = traceback.format_exc()
+            note("container", "LOAD FAILED: " + self.load_error[-1500:])
+
+    def _load(self):
         import sys
         sys.path.insert(0, "/opt/seva")
         t0 = time.time()
@@ -106,8 +119,11 @@ class Seva:
         from seva.sampling import DiscreteDenoiser
         from seva.utils import load_model
         dev = "cuda:0"
+        note("container", f"imports done ({time.time() - t0:.0f} s); loading SEVA transformer")
         self.model = SGMWrapper(load_model(model_version=1.1, device="cpu", verbose=True).eval()).to(dev)
+        note("container", f"transformer on GPU ({time.time() - t0:.0f} s); loading autoencoder")
         self.ae = AutoEncoder(chunk_size=1).to(dev)
+        note("container", f"autoencoder on GPU ({time.time() - t0:.0f} s); loading CLIP")
         self.conditioner = CLIPConditioner().to(dev)
         self.denoiser = DiscreteDenoiser(num_idx=1000, device=dev)
         cache_vol.commit()
@@ -116,6 +132,8 @@ class Seva:
 
     @modal.method()
     def generate(self, job: bytes) -> bytes:
+        if self.load_error:
+            raise RuntimeError("SEVA failed to load:\n" + self.load_error)
         import glob
         import shutil
         import numpy as np
