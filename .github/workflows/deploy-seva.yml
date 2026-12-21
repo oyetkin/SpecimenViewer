@@ -1,0 +1,39 @@
+# Deploys the SEVA Modal app (seva/seva_modal.py) whenever it changes on main, or by hand
+# from the Actions tab. Needs repository secrets MODAL_TOKEN_ID and MODAL_TOKEN_SECRET
+# (Settings > Secrets and variables > Actions). MODAL_TOKEN_ID may hold several ids separated
+# by spaces; the first one that authenticates with the secret is used.
+name: Deploy SEVA to Modal
+
+on:
+  push:
+    branches: [main]
+    paths: ["seva/seva_modal.py", ".github/workflows/deploy-seva.yml"]
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-seva
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install modal
+      - name: modal deploy
+        env:
+          IDS: ${{ secrets.MODAL_TOKEN_ID }}
+          MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}
+        run: |
+          for id in $IDS; do
+            if MODAL_TOKEN_ID="$id" modal app list > /dev/null 2>&1; then
+              echo "token id ${id:0:6}... works"
+              MODAL_TOKEN_ID="$id" modal deploy seva/seva_modal.py
+              exit $?
+            fi
+          done
+          echo "no MODAL_TOKEN_ID authenticated with MODAL_TOKEN_SECRET"; exit 1
