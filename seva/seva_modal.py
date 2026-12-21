@@ -64,6 +64,10 @@ gpu_image = (
         f"cd /opt/seva && git checkout {SEVA_COMMIT}",
         "cd /opt/seva && pip install -e .",
     )
+    # Stability AI took stabilityai/stable-diffusion-2-1-base off Hugging Face; SEVA only needs
+    # its VAE, which the sd2-community mirror carries unchanged
+    .run_commands("sed -i 's#stabilityai/stable-diffusion-2-1-base#sd2-community/stable-diffusion-2-1-base#' "
+                  "/opt/seva/seva/modules/autoencoder.py")
     # seva imports scipy and safetensors without declaring them
     .pip_install("scipy", "safetensors")
     # fail the build (not every container start) if an import is still missing
