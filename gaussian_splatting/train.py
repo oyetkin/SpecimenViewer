@@ -40,6 +40,10 @@ def parse():
     p.add_argument("--tilt", type=float, default=None, help="axis tilt in degrees (default: detect)")
     p.add_argument("--bg_alpha_weight", type=float, default=0.3, help="penalty for splats covering surely-backdrop pixels")
     p.add_argument("--prune_hull", type=float, default=0.8, help="prune splats inside the silhouettes in fewer than this fraction of views (0 = off)")
+    p.add_argument("--extra_views", default=None, help="SEVA run folder (seva/runs/...) with synthetic views to train on as well")
+    p.add_argument("--extra_rings", nargs="*", default=None, help="ring names to use (default: all but holdout)")
+    p.add_argument("--extra_prob", type=float, default=0.3, help="fraction of steps that use a synthetic view")
+    p.add_argument("--extra_weight", type=float, default=0.5, help="loss weight of synthetic views relative to photos")
     p.add_argument("--threads", type=int, default=0)
     p.add_argument("--seed", type=int, default=0)
     p.add_argument("--log_every", type=int, default=250)
@@ -119,6 +123,34 @@ def main():
     bg_global = torch.nn.Parameter(torch.zeros(1, 3, gh, gw))
     bg_frame = torch.nn.Parameter(torch.zeros(N, 3, 6, 5))
 
+    # ---- synthetic views (SEVA) at other camera elevations: a picture, a spin angle and an
+    # elevation offset each. Their camera follows the refined rig like the photos do. The
+    # backdrop in them is SEVA's guess, so each gets its own low-res background residual and no
+    # backdrop-alpha penalty; the dark aperture is masked per view because SEVA redraws it.
+    ex_imgs = ex_theta = ex_elev = ex_mask = bg_extra = None
+    if a.extra_views:
+        spec = json.load(open(os.path.join(a.extra_views, "cameras.json")))
+        if spec.get("source", {}).get("reverse", a.reverse) != a.reverse:
+            raise SystemExit("--reverse does not match the SEVA job's frame order")
+        ims, ths, els = [], [], []
+        for ring in spec["rings"]:
+            if ring["name"] == "holdout" or (a.extra_rings and ring["name"] not in a.extra_rings):
+                continue
+            fs = sorted(f for f in os.listdir(os.path.join(a.extra_views, ring["name"])) if f.endswith(".png"))
+            for f, th in zip(fs, ring["thetas"]):
+                im = Image.open(os.path.join(a.extra_views, ring["name"], f)).convert("RGB").resize((W, H), Image.BOX)
+                ims.append(np.asarray(im))
+                ths.append(th)
+                els.append(math.radians(ring["elev"]))
+        ex_np = np.stack(ims)
+        ex_imgs = torch.from_numpy(ex_np).permute(0, 3, 1, 2).contiguous()
+        ex_theta, ex_elev = torch.tensor(ths), torch.tensor(els)
+        import cv2
+        ex_mask = torch.from_numpy(np.stack([cv2.erode((m.mean(2) > 25).astype(np.uint8), np.ones((7, 7), np.uint8))
+                                             for m in ex_np]).astype(np.float32))
+        bg_extra = torch.nn.Parameter(torch.zeros(len(ims), 3, 12, 9))
+        print(f"{len(ims)} synthetic views from {a.extra_views}, used on {a.extra_prob:.0%} of steps at weight {a.extra_weight}")
+
     test_ids = list(range(a.holdout // 2, N, a.holdout)) if a.holdout else []
     train_ids = [i for i in range(N) if i not in set(test_ids)]
 
@@ -127,7 +159,7 @@ def main():
     lrs = {"means": lr0_means, "log_scales": 5e-3, "quats": 1e-3, "opacity_logit": 2.5e-2,
            "sh_dc": 2.5e-3, "sh_rest": 2.5e-3 / 20}
     groups = [{"params": [getattr(g, n)], "lr": lrs[n], "name": n} for n in names]
-    groups += [{"params": [bg_global, bg_frame], "lr": 5e-3, "name": "bg"}]
+    groups += [{"params": [bg_global, bg_frame] + ([bg_extra] if bg_extra is not None else []), "lr": 5e-3, "name": "bg"}]
     if not a.no_rig_refine:
         groups += [{"params": [rig.axis_x, rig.tilt, rig.elev], "lr": 2e-4, "name": "rig"},
                    {"params": [rig.log_step], "lr": 2e-5, "name": "step"}]
@@ -153,6 +185,14 @@ def main():
         img, acc, _ = RASTER(m2d, conic, rad, z, rgb, op, valid, H, W, background(k))
         return img, acc, m2d, rad
 
+    def render_extra(j):
+        Wm, t, fx, fy, cx, cy, ctr = rig.view(ex_theta[j], ex_elev[j])
+        m2d, conic, rad, z, rgb, op, valid = project(g, Wm, t, fx, fy, cx, cy, ctr)
+        bgl = F.interpolate(bg_global, size=(H, W), mode="bilinear", align_corners=False)[0]
+        bge = F.interpolate(bg_extra[j:j + 1], size=(H, W), mode="bilinear", align_corners=False)[0]
+        img, acc, _ = RASTER(m2d, conic, rad, z, rgb, op, valid, H, W, (bg0_t + bgl + bge).clamp(0, 1))
+        return img, acc, m2d, rad
+
     rng = np.random.default_rng(a.seed)
     order = []
     for it in range(1, a.iters + 1):
@@ -164,20 +204,31 @@ def main():
             g.active_sh += 1
         if not order:
             order = list(rng.permutation(train_ids))
-        k = int(order.pop())
-
-        img, acc, m2d, rad = render_frame(k)
+        synthetic = ex_imgs is not None and rng.random() < a.extra_prob
+        if synthetic:
+            j = int(rng.integers(len(ex_imgs)))
+            img, acc, m2d, rad = render_extra(j)
+            gt = ex_imgs[j].float() / 255.0
+            w = ex_mask[j]
+        else:
+            k = int(order.pop())
+            img, acc, m2d, rad = render_frame(k)
+            gt = frames_t[k].float() / 255.0
+            w = ap_t if sharp is None else ap_t * (0.4 + 1.2 * sharp[k].float())
         m2d.retain_grad()
-        gt = frames_t[k].float() / 255.0
-        w = ap_t if sharp is None else ap_t * (0.4 + 1.2 * sharp[k].float())
         wsum = w.sum() * 3
         l1 = ((img - gt).abs() * w).sum() / wsum
         ssim_map = ssim(img.unsqueeze(0), gt.unsqueeze(0))[0]
         dssim = ((1 - ssim_map) * w).sum() / wsum
-        reg = 1e-2 * (bg_global ** 2).mean() + 1e-1 * (bg_frame[k] ** 2).mean()
-        out_k = outside_t[k].float()
-        bg_alpha = (acc * out_k).sum() / out_k.sum().clamp(min=1)       # no splats over the backdrop
-        loss = 0.8 * l1 + 0.2 * dssim + reg + a.bg_alpha_weight * bg_alpha
+        if synthetic:
+            reg = 1e-2 * (bg_global ** 2).mean() + 1e-1 * (bg_extra[j] ** 2).mean()
+            bg_alpha = torch.zeros(())
+            loss = a.extra_weight * (0.8 * l1 + 0.2 * dssim) + reg
+        else:
+            reg = 1e-2 * (bg_global ** 2).mean() + 1e-1 * (bg_frame[k] ** 2).mean()
+            out_k = outside_t[k].float()
+            bg_alpha = (acc * out_k).sum() / out_k.sum().clamp(min=1)   # no splats over the backdrop
+            loss = 0.8 * l1 + 0.2 * dssim + reg + a.bg_alpha_weight * bg_alpha
         opt.zero_grad(set_to_none=True)
         loss.backward()
 
@@ -269,7 +320,9 @@ def main():
                     per_turn_detected=per_turn, per_turn_refined=2 * math.pi / math.exp(rig.log_step.item()),
                     elev_deg=math.degrees(rig.elev.item()), tilt_deg=math.degrees(rig.tilt.item()),
                     axis_x=rig.axis_x.item(), test_psnr=test_psnr, seconds=time.time() - t0,
-                    sharpness_weighting=not a.no_sharpness, reverse=a.reverse, holdout=a.holdout)
+                    sharpness_weighting=not a.no_sharpness, reverse=a.reverse, holdout=a.holdout,
+                    extra_views=a.extra_views, extra_count=0 if ex_imgs is None else len(ex_imgs),
+                    extra_prob=a.extra_prob if ex_imgs is not None else 0, extra_weight=a.extra_weight)
         json.dump(meta, open(os.path.join(out, "meta.json"), "w"), indent=1)
         open(os.path.join(out, "train_log.txt"), "w").write("\n".join(log) + "\n")
         print(json.dumps(meta, indent=1))

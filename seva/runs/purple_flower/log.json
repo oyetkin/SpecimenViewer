@@ -1,0 +1,57 @@
+{
+ "gpu": "NVIDIA A100-SXM4-80GB",
+ "load_seconds": 21.188124179840088,
+ "rings": [
+  {
+   "name": "holdout",
+   "targets": 8,
+   "written": 8,
+   "anchors": 0,
+   "T": 44,
+   "W": 576,
+   "H": 768,
+   "seconds": 114.5
+  },
+  {
+   "name": "up20",
+   "targets": 40,
+   "written": 40,
+   "anchors": 0,
+   "T": 44,
+   "W": 576,
+   "H": 768,
+   "seconds": 456.5
+  },
+  {
+   "name": "up40",
+   "targets": 40,
+   "written": 40,
+   "anchors": 0,
+   "T": 44,
+   "W": 576,
+   "H": 768,
+   "seconds": 456.6
+  },
+  {
+   "name": "up60",
+   "targets": 40,
+   "written": 40,
+   "anchors": 0,
+   "T": 44,
+   "W": 576,
+   "H": 768,
+   "seconds": 456.8
+  },
+  {
+   "name": "down25",
+   "targets": 40,
+   "written": 40,
+   "anchors": 0,
+   "T": 44,
+   "W": 576,
+   "H": 768,
+   "seconds": 456.6
+  }
+ ],
+ "job_seconds": 1942.8
+}

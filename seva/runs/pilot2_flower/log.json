@@ -1,0 +1,27 @@
+{
+ "gpu": "NVIDIA A100-SXM4-80GB",
+ "load_seconds": 21.188124179840088,
+ "rings": [
+  {
+   "name": "holdout",
+   "targets": 8,
+   "written": 8,
+   "anchors": 0,
+   "T": 44,
+   "W": 576,
+   "H": 768,
+   "seconds": 115.4
+  },
+  {
+   "name": "up40",
+   "targets": 21,
+   "written": 21,
+   "anchors": 0,
+   "T": 44,
+   "W": 576,
+   "H": 768,
+   "seconds": 229.1
+  }
+ ],
+ "job_seconds": 345.3
+}
