@@ -146,8 +146,14 @@ def cmd_grid(a):
     elevs = [round(e * step_deg, 4) if a.elev_in_steps else e for e in a.elevations]
     in_idx = np.linspace(0, n, a.inputs, endpoint=False).round().astype(int)
     gain = exposure_gain(files) if a.normalize_exposure else None
-    cols = [frames[i::a.jobs] for i in range(a.jobs)] if a.split == "azimuth" else [frames] * a.jobs
-    rows = [elevs] * a.jobs if a.split == "azimuth" else [elevs[i::a.jobs] for i in range(a.jobs)]
+    # "block": each job gets a contiguous run of angles, so neighbouring columns share jobs and
+    # (with chunks sized to whole columns) SEVA batches; "azimuth" interleaves angles across jobs
+    if a.split == "block":
+        n = -(-len(frames) // a.jobs)
+        cols = [frames[i * n:(i + 1) * n] for i in range(a.jobs)]
+    else:
+        cols = [frames[i::a.jobs] for i in range(a.jobs)] if a.split == "azimuth" else [frames] * a.jobs
+    rows = [elevs[i::a.jobs] for i in range(a.jobs)] if a.split == "elevation" else [elevs] * a.jobs
     print(f"step {step_deg:.3f} deg; {len(frames)} azimuths x {len(elevs)} elevations = {len(frames) * len(elevs)} views "
           f"in {a.jobs} jobs; elevations {elevs}")
     for j in range(a.jobs):
@@ -236,7 +242,7 @@ def main():
     gr.add_argument("--elevations", type=float, nargs="+", required=True)
     gr.add_argument("--elev_in_steps", action="store_true", help="elevations are multiples of the turntable step")
     gr.add_argument("--jobs", type=int, default=1)
-    gr.add_argument("--split", choices=["azimuth", "elevation"], default="azimuth")
+    gr.add_argument("--split", choices=["azimuth", "block", "elevation"], default="azimuth")
     gr.add_argument("--options", default='{"T": 44, "use_traj_prior": false, "chunk_strategy": "gt-nearest"}')
     gr.add_argument("--seed", type=int, default=23)
     gr.add_argument("--out", required=True)
