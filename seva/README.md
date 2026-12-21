@@ -57,7 +57,18 @@ GPU: one A100 80 GB on Modal. Full job (168 views) 32 min, about $1.35; model lo
 
 Views: +20 deg looks faithful. +40 and +60 deg are smooth along each ring but invent the flower's
 shape from above (petal count and outline drift), as expected for never-photographed regions.
-`results/flower_seva_views.jpg`, `results/flower_seva_rings.mp4`, failure: `results/failure_pilot1_interp.jpg`.
+SEVA's views. Rows 1-2: held-out photos and SEVA's views at the same cameras; then the
++20, +40, +60 and -25 deg rings:
+
+![SEVA views of the purple flower](results/flower_seva_views.jpg)
+
+Each ring as a turntable video, left to right +20, +40, +60, -25 deg:
+[results/flower_seva_rings.mp4](results/flower_seva_rings.mp4)
+
+Failure, first pilot (SEVA's default two-pass `interp` sampling). Rows 1-2 as above, row 3 the
++40 deg ring; six of the eight held-out views are a different flower:
+
+![Failed pilot](results/failure_pilot1_interp.jpg)
 
 Splats (7000 steps, half res, CPU; synthetic views on 30% of steps at weight 0.5):
 
@@ -67,7 +78,12 @@ Splats (7000 steps, half res, CPU; synthetic views on 30% of steps at weight 0.5
 | B photos + SEVA +20 ring (40 views) | 31.19 dB | best: fewer shards, petal interiors filled, flower shape kept |
 | C photos + all SEVA rings (160 views) | 31.81 dB | cleanest base, but petals blurred into SEVA's averaged guesses |
 
-`results/flower_splat_compare.jpg` (rows = elevation, A/B/C per spin angle) and
-`results/flower_splat_orbits.mp4` (A | B | C, orbit swinging +-50 deg). The ~0.5-1 dB drop on
+Rows are camera elevation (0, +20, +40, +60, -25 deg); for each spin angle the tiles are A, B, C:
+
+![Splats with and without SEVA views](results/flower_splat_compare.jpg)
+
+Orbit videos, A | B | C, swinging +-50 deg in elevation:
+[results/flower_splat_orbits.mp4](results/flower_splat_orbits.mp4).
+Live previews: [experiments/](../experiments/README.md). The ~0.5-1 dB drop on
 held-out photos is within the spread one would expect between two training runs but consistent
 in both SEVA runs, so treat it as a small real cost at the capture height.

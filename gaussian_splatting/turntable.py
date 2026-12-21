@@ -48,6 +48,19 @@ def load_frames(folder, scale=0.5, reverse=False):
     return np.stack(ims), files
 
 
+def normalize_exposure(frames_u8, dark=25):
+    """Divide out per-frame exposure flicker (auto exposure or mains-frequency lighting): each
+    frame's gain is the median ratio to the per-pixel median frame over the lit aperture. Without
+    this a flickering scan (360tarama1 varies by +-10%) marks the whole backdrop as moving, so
+    silhouettes, the visual hull and the backdrop estimate all fail."""
+    f = frames_u8.astype(np.float32)
+    med = np.median(f, 0)
+    lit = med.mean(2) > dark
+    gain = np.median((f[:, lit] / np.maximum(med[lit], 1)).reshape(len(f), -1), 1)
+    print(f"exposure gain per frame: {gain.min():.3f} .. {gain.max():.3f}")
+    return np.clip(f / gain[:, None, None, None] + 0.5, 0, 255).astype(np.uint8), gain
+
+
 def frames_per_turn(frames_u8):
     """Frames in one 360 degree turn, from image similarity (shared with pack360.py)."""
     try:

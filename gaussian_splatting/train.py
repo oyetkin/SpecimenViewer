@@ -34,6 +34,7 @@ def parse():
     p.add_argument("--max_gaussians", type=int, default=120000)
     p.add_argument("--sh", type=int, default=3, help="spherical harmonics degree (view-dependent colour)")
     p.add_argument("--grad_thresh", type=float, default=None, help="densify threshold (default scales with resolution)")
+    p.add_argument("--normalize_exposure", action="store_true", help="divide out per-frame brightness flicker")
     p.add_argument("--no_sharpness", action="store_true", help="do not weight the loss by focus")
     p.add_argument("--no_rig_refine", action="store_true", help="keep the turntable rig parameters fixed")
     p.add_argument("--axis_x", type=float, default=None, help="axis position as a fraction of width (default: detect)")
@@ -95,6 +96,8 @@ def main():
     frames, files = tt.load_frames(a.folder, a.scale, a.reverse)
     N, H, W, _ = frames.shape
     print(f"{N} frames at {W}x{H}")
+    if a.normalize_exposure:
+        frames, _ = tt.normalize_exposure(frames)
     per_turn = a.per_turn or tt.frames_per_turn(frames)
     aperture, bg0, sil = tt.estimate_background(frames)
     ax_px, tilt = tt.estimate_axis(sil, per_turn)
@@ -321,6 +324,7 @@ def main():
                     elev_deg=math.degrees(rig.elev.item()), tilt_deg=math.degrees(rig.tilt.item()),
                     axis_x=rig.axis_x.item(), test_psnr=test_psnr, seconds=time.time() - t0,
                     sharpness_weighting=not a.no_sharpness, reverse=a.reverse, holdout=a.holdout,
+                    normalize_exposure=a.normalize_exposure,
                     extra_views=a.extra_views, extra_count=0 if ex_imgs is None else len(ex_imgs),
                     extra_prob=a.extra_prob if ex_imgs is not None else 0, extra_weight=a.extra_weight)
         json.dump(meta, open(os.path.join(out, "meta.json"), "w"), indent=1)

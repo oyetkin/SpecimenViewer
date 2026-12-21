@@ -19,6 +19,8 @@
 <body>
 <div id="ui">
   <a href="?scan=purple_flower" data-scan="purple_flower">purple flower</a>
+  <a href="?scan=purple_flower_seva" data-scan="purple_flower_seva">flower + SEVA +20°</a>
+  <a href="?scan=purple_flower_seva_all" data-scan="purple_flower_seva_all">flower + all SEVA</a>
   <a href="?scan=led" data-scan="led">LED</a>
   <span id="info"></span>
 </div>
@@ -30,6 +32,8 @@ import * as GaussianSplats3D from "@mkkellogg/gaussian-splats-3d";
 // so "up" is -y and the camera at spin angle 0 sits on -z looking towards +z.
 const scans = {
   purple_flower: { file: "purple_flower.ply", centre: [-0.02, 0.28, 0.05] },
+  purple_flower_seva:     { file: "purple_flower_seva.ply",     centre: [-0.02, 0.28, 0.05] },
+  purple_flower_seva_all: { file: "purple_flower_seva_all.ply", centre: [-0.02, 0.28, 0.05] },
   led:           { file: "led.ply",           centre: [0.0, 0.07, 0.08] },
 };
 const name = new URLSearchParams(location.search).get("scan") || "purple_flower";
@@ -37,7 +41,8 @@ const scan = scans[name] || scans.purple_flower;
 for (const a of document.querySelectorAll("#ui a")) a.classList.toggle("on", a.dataset.scan === name);
 fetch(name + ".json").then(r => r.json()).then(m => {
   document.getElementById("info").textContent =
-    `${m.gaussians.toLocaleString()} splats · held-out PSNR ${m.test_psnr.toFixed(1)} dB`;
+    `${m.gaussians.toLocaleString()} splats · held-out PSNR ${m.test_psnr.toFixed(1)} dB` +
+    (m.extra_count ? ` · trained with ${m.extra_count} SEVA views` : "");
 }).catch(() => {});
 
 const [cx, cy, cz] = scan.centre;
