@@ -18,7 +18,7 @@
   <button id="head" hidden>Head tracking</button> <span id="headstatus"></span>
   <label>head travel <input id="range" type="range" min="5" max="40" value="15"></label>
 </div>
-<img id="view" alt="specimen view" draggable="false">
+<canvas id="view" aria-label="specimen view"></canvas>
 <video id="cam" playsinline muted></video>
 <script type="module">
 import { startViewer } from "./viewer.js";
