@@ -43,6 +43,17 @@ CACHE = "/cache"
 
 app = modal.App("seva-views")
 cache_vol = modal.Volume.from_name("seva-cache", create_if_missing=True)
+# progress notes readable through the web endpoint (GET /status/{call_id}), so a client that
+# cannot see Modal's logs still knows whether a job is loading, sampling or stuck
+progress = modal.Dict.from_name("seva-progress", create_if_missing=True)
+
+
+def note(key, msg):
+    print(msg, flush=True)
+    try:
+        progress[key] = {"t": time.time(), "msg": msg}
+    except Exception as e:                       # never fail a job over a progress note
+        print("progress note failed:", e)
 
 gpu_image = (
     modal.Image.debian_slim(python_version="3.11")
@@ -87,6 +98,7 @@ class Seva:
         import sys
         sys.path.insert(0, "/opt/seva")
         t0 = time.time()
+        note("container", "loading SEVA weights")
         import torch
         from seva.model import SGMWrapper
         from seva.modules.autoencoder import AutoEncoder
@@ -100,7 +112,7 @@ class Seva:
         self.denoiser = DiscreteDenoiser(num_idx=1000, device=dev)
         cache_vol.commit()
         self.load_seconds = time.time() - t0
-        print(f"SEVA loaded in {self.load_seconds:.1f} s on {torch.cuda.get_device_name(0)}")
+        note("container", f"SEVA loaded in {self.load_seconds:.1f} s on {torch.cuda.get_device_name(0)}")
 
     @modal.method()
     def generate(self, job: bytes) -> bytes:
@@ -111,6 +123,8 @@ class Seva:
         from seva.eval import infer_prior_stats, run_one_scene
 
         t_job = time.time()
+        cid = modal.current_function_call_id()
+        note(cid, "job started")
         work = "/tmp/job"
         shutil.rmtree(work, ignore_errors=True)
         os.makedirs(work)
@@ -138,6 +152,7 @@ class Seva:
                 c2ws = torch.tensor(np.concatenate([in_c2w, tg_c2w])[:, :3]).float()
                 Ks = torch.tensor(np.concatenate([in_K, tg_K])).float()
                 save = os.path.join(work, "out", ring["name"])
+                note(cid, f"ring {ring['name']}: {N} targets, {n_anchor} anchors, T={vd['T']}, sampling")
                 gen = run_one_scene(
                     "img2trajvid", vd, model=self.model, ae=self.ae, conditioner=self.conditioner,
                     denoiser=self.denoiser,
@@ -159,7 +174,7 @@ class Seva:
                 log["rings"].append({"name": ring["name"], "targets": N, "written": len(imgs),
                                      "anchors": int(n_anchor), "T": vd["T"], "W": vd["W"], "H": vd["H"],
                                      "seconds": round(dt, 1)})
-                print(f"ring {ring['name']}: {len(imgs)}/{N} views in {dt:.1f} s")
+                note(cid, f"ring {ring['name']}: {len(imgs)}/{N} views in {dt:.1f} s")
             log["job_seconds"] = round(time.time() - t_job, 1)
             zout.writestr("log.json", json.dumps(log, indent=1))
         return out.getvalue()
@@ -169,7 +184,7 @@ class Seva:
 @modal.asgi_app()
 def api():
     """HTTPS front door: POST /submit (zip body) -> {"call_id"}; GET /result/{id} -> zip or 202;
-    POST /cancel/{id}. Every route needs the header Authorization: Bearer <SEVA_API_KEY>."""
+    GET /status/{id} -> latest progress note; POST /cancel/{id}. Every route needs the header Authorization: Bearer <SEVA_API_KEY>."""
     import hmac
     from fastapi import FastAPI, HTTPException, Request, Response
 
@@ -194,6 +209,17 @@ def api():
             raise HTTPException(413, "job too large")
         call = Seva().generate.spawn(body)
         return {"call_id": call.object_id}
+
+    @web.get("/status/{call_id}")
+    def status(call_id: str, request: Request):
+        check(request)
+        now = time.time()
+        out = {}
+        for k in (call_id, "container"):
+            v = progress.get(k)
+            if v:
+                out[k] = {"msg": v["msg"], "seconds_ago": round(now - v["t"])}
+        return out
 
     @web.get("/result/{call_id}")
     def result(call_id: str, request: Request):
