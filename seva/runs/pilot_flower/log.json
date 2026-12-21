@@ -1,0 +1,33 @@
+{
+ "gpu": "NVIDIA A100 80GB PCIe",
+ "load_seconds": 41.415072202682495,
+ "rings": [
+  {
+   "name": "holdout",
+   "targets": 8,
+   "written": 8,
+   "anchors": 2,
+   "T": [
+    34,
+    21
+   ],
+   "W": 576,
+   "H": 768,
+   "seconds": 152.1
+  },
+  {
+   "name": "up40",
+   "targets": 21,
+   "written": 21,
+   "anchors": 3,
+   "T": [
+    35,
+    21
+   ],
+   "W": 576,
+   "H": 768,
+   "seconds": 213.5
+  }
+ ],
+ "job_seconds": 366.2
+}

@@ -84,7 +84,7 @@ def cmd_build(a):
     n = len(files)
     in_idx = np.linspace(0, n, a.inputs, endpoint=False).round().astype(int)
     spacing = n / a.inputs
-    spec = {"inputs": [], "rings": [], "options": {}, "seed": a.seed,
+    spec = {"inputs": [], "rings": [], "options": json.loads(a.options), "seed": a.seed,
             "source": {"folder": a.folder, "reverse": a.reverse, "meta": meta, "input_frames": in_idx.tolist()}}
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_STORED) as z:
@@ -157,6 +157,7 @@ def main():
     b.add_argument("--rings", nargs="*", default=["up20:20:40", "up40:40:40", "up60:60:40", "down25:-25:40"])
     b.add_argument("--holdout", type=int, default=8)
     b.add_argument("--seed", type=int, default=23)
+    b.add_argument("--options", default="{}", help='SEVA option overrides as JSON, e.g. \'{"T": 44, "use_traj_prior": false, "chunk_strategy": "gt-nearest"}\'')
     b.add_argument("--out", default="job.zip")
     r = sub.add_parser("run")
     r.add_argument("job")

@@ -173,22 +173,30 @@ class Seva:
                 tg_K = np.array([t["K"] for t in ring["targets"]], np.float32)
                 N = len(tg_c2w)
                 options = dict(DEFAULT_OPTIONS, **spec.get("options", {}), **ring.get("options", {}))
-                vd = {"H": 576, "W": 576, "T": 21, "C": 4, "f": 8, "options": options}
-                n_anchor = infer_prior_stats(vd["T"], P, num_total_frames=N, version_dict=vd)
-                sel = np.linspace(0, N - 1, n_anchor).round().astype(np.int64)
+                # "T" (frames per forward) and "use_traj_prior" (two-pass sampling) ride along in
+                # the options so a job can switch strategy without a redeploy
+                T = options.pop("T", 21)
+                two_pass = options.pop("use_traj_prior", True)
+                vd = {"H": 576, "W": 576, "T": T, "C": 4, "f": 8, "options": options}
+                if two_pass:
+                    n_anchor = infer_prior_stats(vd["T"], P, num_total_frames=N, version_dict=vd)
+                    sel = np.linspace(0, N - 1, n_anchor).round().astype(np.int64)
+                else:
+                    n_anchor, sel = 0, None
                 c2ws = torch.tensor(np.concatenate([in_c2w, tg_c2w])[:, :3]).float()
                 Ks = torch.tensor(np.concatenate([in_K, tg_K])).float()
                 save = os.path.join(work, "out", ring["name"])
-                note(cid, f"ring {ring['name']}: {N} targets, {n_anchor} anchors, T={vd['T']}, sampling")
+                note(cid, f"ring {ring['name']}: {N} targets, {n_anchor} anchors, T={vd['T']}, "
+                          f"{options['chunk_strategy']}, sampling")
                 gen = run_one_scene(
                     "img2trajvid", vd, model=self.model, ae=self.ae, conditioner=self.conditioner,
                     denoiser=self.denoiser,
                     image_cond={"img": in_paths + [None] * N, "input_indices": list(range(P)),
                                 "prior_indices": np.linspace(P, P + N - 1, n_anchor).tolist()},
                     camera_cond={"c2w": c2ws.clone(), "K": Ks.clone(), "input_indices": list(range(P + N))},
-                    save_path=save, use_traj_prior=True,
-                    traj_prior_Ks=torch.tensor(tg_K[sel]).float(),
-                    traj_prior_c2ws=torch.tensor(tg_c2w[sel][:, :3]).float(),
+                    save_path=save, use_traj_prior=two_pass,
+                    traj_prior_Ks=torch.tensor(tg_K[sel]).float() if two_pass else None,
+                    traj_prior_c2ws=torch.tensor(tg_c2w[sel][:, :3]).float() if two_pass else None,
                     seed=spec.get("seed", 23))
                 for _ in gen:
                     pass
