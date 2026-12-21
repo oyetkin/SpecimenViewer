@@ -87,3 +87,27 @@ Orbit videos, A | B | C, swinging +-50 deg in elevation:
 Live previews: [experiments/](../experiments/README.md). The ~0.5-1 dB drop on
 held-out photos is within the spread one would expect between two training runs but consistent
 in both SEVA runs, so treat it as a small real cost at the capture height.
+
+## Results: seedling (360tarama1, 2026-12-21)
+
+This scan's exposure flickers by about +-10% frame to frame, so both the splat trainer and the
+SEVA job builder divide out a per-frame gain first (`--normalize_exposure`); without it every
+backdrop pixel looks like it moves and the silhouettes fail. Spin direction: `--reverse` (28.2
+vs 27.2 dB in 1200-step test runs).
+
+SEVA views: 29.5 dB against 8 held-out photos. With fewer occlusions than the flower the +20
+and +40 deg rings look plausible; +60 deg is partly distorted.
+
+![SEVA views of the seedling](results/seedling_seva_views.jpg)
+
+Rings as video: [results/seedling_seva_rings.mp4](results/seedling_seva_rings.mp4).
+
+| run | held-out photos | from above |
+|---|---|---|
+| A photos only | 30.91 dB | long needle-like spikes around the base from +20 deg up |
+| B photos + SEVA +20/+40 rings (80 views) | 30.04 dB | spikes gone, leaves keep their shape up to +60 deg |
+| C photos + all SEVA rings (160 views) | 30.05 dB | same as B, slightly softer |
+
+Both SEVA runs leave a pale haze where SEVA's backdrop was learned as splats.
+
+![Seedling splats with and without SEVA views](results/seedling_splat_compare.jpg)

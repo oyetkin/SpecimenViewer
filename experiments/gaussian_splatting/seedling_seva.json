@@ -1,0 +1,25 @@
+{
+ "folder": "../examples/360tarama1",
+ "frames": 256,
+ "size": [
+  210,
+  280
+ ],
+ "iters": 7000,
+ "gaussians": 55813,
+ "per_turn_detected": 258.04308615664627,
+ "per_turn_refined": 256.895495395316,
+ "elev_deg": -3.080258861655075,
+ "tilt_deg": 5.225424698574031,
+ "axis_x": 0.018043331801891327,
+ "test_psnr": 30.035094618797302,
+ "seconds": 6968.907783269882,
+ "sharpness_weighting": true,
+ "reverse": true,
+ "holdout": 8,
+ "normalize_exposure": true,
+ "extra_views": "../seva/runs/seedling",
+ "extra_count": 80,
+ "extra_prob": 0.3,
+ "extra_weight": 0.5
+}
