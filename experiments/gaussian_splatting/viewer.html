@@ -22,6 +22,7 @@
   <a href="?scan=purple_flower_seva" data-scan="purple_flower_seva">flower + SEVA +20°</a>
   <a href="?scan=purple_flower_seva_all" data-scan="purple_flower_seva_all">flower + all SEVA</a>
   <a href="?scan=led" data-scan="led">LED</a>
+  <a href="?scan=seedling" data-scan="seedling">seedling</a>
   <span id="info"></span>
 </div>
 <div id="msg">loading splats…</div>
@@ -35,6 +36,7 @@ const scans = {
   purple_flower_seva:     { file: "purple_flower_seva.ply",     centre: [-0.02, 0.28, 0.05] },
   purple_flower_seva_all: { file: "purple_flower_seva_all.ply", centre: [-0.02, 0.28, 0.05] },
   led:           { file: "led.ply",           centre: [0.0, 0.07, 0.08] },
+  seedling:      { file: "seedling.ply",      centre: [-0.12, 0.12, 0.0], spin: 70 },
 };
 const name = new URLSearchParams(location.search).get("scan") || "purple_flower";
 const scan = scans[name] || scans.purple_flower;
@@ -48,7 +50,9 @@ fetch(name + ".json").then(r => r.json()).then(m => {
 const [cx, cy, cz] = scan.centre;
 const viewer = new GaussianSplats3D.Viewer({
   cameraUp: [0, -1, 0],
-  initialCameraPosition: [cx, cy - 0.35, cz - 3.2],
+  // optional per-scan start angle (degrees about the turntable axis) so a flat specimen starts face-on
+  initialCameraPosition: [cx - 3.2 * Math.sin((scan.spin || 0) * Math.PI / 180), cy - 0.35,
+                          cz - 3.2 * Math.cos((scan.spin || 0) * Math.PI / 180)],
   initialCameraLookAt: scan.centre,
   sharedMemoryForWorkers: false,          // GitHub Pages sends no COOP/COEP headers
   sphericalHarmonicsDegree: 3,
