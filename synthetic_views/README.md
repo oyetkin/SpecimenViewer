@@ -99,6 +99,13 @@ drift, plausible up to about +60 deg:
 
 The final sets above were generated with `gt` mode.
 
+The final head-tracking set (`gt` mode). Rows from bottom: photos, +4.2, +8.4, +12.6 deg;
+columns: 0, 45, 90, 135, 178 deg. Rows agree with each other and with the photos, the leaves
+keep their shape, and the putty base sinks as the camera rises, which is the parallax the head
+tracking needs:
+
+![head-tracking set](images/vr_grid.jpg)
+
 **Other limits.** SEVA works at 576x768 and was trained on ordinary video, not a near-
 orthographic 11 deg lens, so fine texture is softer than in the photos. The backdrop in the
 synthetic rows is SEVA's guess too (the real backdrop does not turn with the specimen). The
