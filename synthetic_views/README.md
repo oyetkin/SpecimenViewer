@@ -60,8 +60,9 @@ python pack_grid.py runs/synth2_vr_0 runs/synth2_vr_1 runs/synth2_vr_2 runs/synt
 Setting up the Modal side once (deploy, secrets) is described in `seva/README.md`; after that a
 push to `seva/seva_modal.py` redeploys through GitHub Actions.
 
-Cost: about 11.5 s of A100 time per view (roughly $2.50 an hour), so 1,638 views here were
-about 5 GPU hours, run 4 at a time.
+Cost: the final 1,638 views took 4.5 A100 hours (9.8 s per view, about $11 at roughly $2.50 an
+hour), run 4 jobs at a time, about 1 h 40 min wall clock. The failed `gt-nearest` attempt
+(below) cost about another 2.5 GPU hours.
 
 ## Caveats
 
@@ -105,6 +106,13 @@ keep their shape, and the putty base sinks as the camera rises, which is the par
 tracking needs:
 
 ![head-tracking set](images/vr_grid.jpg)
+
+The final wide set (`gt` mode). Rows from bottom: photos, +15, +30 ... +90 deg; columns: 0, 42,
+91, 133, 183 deg. No drift anywhere in the grid. Up to +30 deg it matches the photos well; from
++45 deg the putty base grows into a mound and the leaves start to bend; at +75 and +90 deg the
+views are SEVA's own idea of a top view:
+
+![wide set](images/wide_grid.jpg)
 
 **Other limits.** SEVA works at 576x768 and was trained on ordinary video, not a near-
 orthographic 11 deg lens, so fine texture is softer than in the photos. The backdrop in the
