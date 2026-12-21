@@ -29,10 +29,9 @@ it, the slider sets how far you move for the full range). Face detection runs in
    camera-to-world matrices and intrinsics (11 deg field of view).
 2. **Inputs.** 32 photos spread over the full turn (every 8th frame), exposure-normalised
    because this scan flickers by about +-10%.
-3. **Generation.** `seva/seva_modal.py` runs SEVA on a Modal A100 GPU. Settings that work for
-   turntable scans: single pass, `chunk_strategy gt-nearest`, `T = 44`, so every batch of 12
-   new views is generated together with all 32 photos. SEVA's default two-pass `interp` mode
-   invented a different specimen between its anchors (see `seva/README.md`).
+3. **Generation.** `seva/seva_modal.py` runs SEVA on a Modal A100 GPU, single pass,
+   `chunk_strategy gt`, `T = 44`: every batch is the 32 photos plus 12 new camera positions
+   (see Caveats for why not the other modes).
 4. **Ordering for consistency.** Targets are sent column by column (all elevations of one angle
    next to each other), so each batch renders a small vertical stack together and neighbouring
    rows agree. This matters most for head tracking, where row changes are what you see.
@@ -43,18 +42,19 @@ Commands used:
 
 ```bash
 cd seva
+O='{"T": 44, "use_traj_prior": false, "chunk_strategy": "gt"}'
 # wide coverage: every 5th frame over the first 131 frames (0-182 deg), +5..+90 deg
 python seva_client.py grid ../examples/360tarama1 --meta ../gaussian_splatting/results/seedling_meta.json \
     --reverse --normalize_exposure --frame_stop 131 --frame_every 5 --elevations $(seq 5 5 90) \
-    --jobs 2 --split elevation --out jobs/synth_wide
+    --jobs 2 --split azimuth --options "$O" --out jobs/synth2_wide
 # head tracking: every frame of the first half (128 frames), 1..9 turntable steps up
 python seva_client.py grid ../examples/360tarama1 --meta ../gaussian_splatting/results/seedling_meta.json \
     --reverse --normalize_exposure --frame_stop 128 --elevations 1 2 3 4 5 6 7 8 9 --elev_in_steps \
-    --jobs 3 --split azimuth --out jobs/synth_vr
+    --jobs 4 --split azimuth --options "$O" --out jobs/synth2_vr
 # send each job (SEVA_URL / SEVA_API_KEY: the deployed Modal endpoint), then pack
-python seva_client.py run jobs/synth_vr_0.zip --out runs/synth_vr_0      # ... for every job
-python pack_grid.py runs/synth_wide_0 runs/synth_wide_1 --out ../synthetic_views/wide
-python pack_grid.py runs/synth_vr_0 runs/synth_vr_1 runs/synth_vr_2 --out ../synthetic_views/vr
+python seva_client.py run jobs/synth2_vr_0.zip --out runs/synth2_vr_0      # ... for every job
+python pack_grid.py runs/synth2_wide_0 runs/synth2_wide_1 --out ../synthetic_views/wide
+python pack_grid.py runs/synth2_vr_0 runs/synth2_vr_1 runs/synth2_vr_2 runs/synth2_vr_3 --out ../synthetic_views/vr
 ```
 
 Setting up the Modal side once (deploy, secrets) is described in `seva/README.md`; after that a
@@ -62,3 +62,44 @@ push to `seva/seva_modal.py` redeploys through GitHub Actions.
 
 Cost: about 11.5 s of A100 time per view (roughly $2.50 an hour), so 1,638 views here were
 about 5 GPU hours, run 4 at a time.
+
+## Caveats
+
+**Everything above the photographs is invented.** SEVA never saw the seedling from above; it
+draws what a seedling on a blob of putty plausibly looks like. Up to about +40 deg the views
+stay close to the photos. By +60 deg the leaf shapes are SEVA's guess, and at +75 to +90 deg it
+bends the leaves into shapes that are only loosely tied to the real ones. Treat the upper rows
+as illustration, not measurement.
+
+**How SEVA fills its batches matters.** SEVA cannot render 1,600 views at once: it works on
+batches of 44 frames that it sees together, and the chunking mode decides what fills them.
+
+- `gt` (used here; "gt" = ground truth): every batch gets the same 32 real photos plus 12 new
+  camera positions. Each batch is anchored only to real data and knows nothing about the other
+  batches, so errors cannot spread. The price is that two batches can disagree slightly, which is
+  why the targets are sent column by column: one angle's elevations are always drawn together.
+- `gt-nearest` (the first attempt): each batch gets the 32 photos, 8 new positions and 4 views
+  SEVA itself made in an earlier batch (the nearest ones), to help neighbouring batches match.
+  On 40-view rings (about 5 batches) this was fine. On these grids (30 to 50 batches) it became a
+  chain of copies of copies: a small colour or gloss error in one batch was fed into the next,
+  and after about 12 batches the views turned into glossy, oversaturated scenes with a dish and
+  a purple wall that do not exist.
+- SEVA's default two-pass `interp` mode failed in a different way on the purple flower: it
+  invented a different flower between its few anchor views (see `../seva/README.md`).
+
+The failed wide set (`gt-nearest`). Rows: photos, then +15, +30 ... +90 deg; columns: 0 to
+about 170 deg. The first columns are fine, later ones drift:
+
+![gt-nearest drift](failures/wide_gt_nearest_drift.jpg)
+
+The 42-view test of `gt` mode that replaced it (photos, then +15 ... +90 deg, 7 angles): no
+drift, plausible up to about +60 deg:
+
+![gt mode test](failures/fix_test_gt_mode.jpg)
+
+The final sets above were generated with `gt` mode.
+
+**Other limits.** SEVA works at 576x768 and was trained on ordinary video, not a near-
+orthographic 11 deg lens, so fine texture is softer than in the photos. The backdrop in the
+synthetic rows is SEVA's guess too (the real backdrop does not turn with the specimen). The
+photos are exposure-normalised in row 0 so rows match in brightness.
