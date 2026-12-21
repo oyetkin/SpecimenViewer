@@ -64,6 +64,11 @@ gpu_image = (
         f"cd /opt/seva && git checkout {SEVA_COMMIT}",
         "cd /opt/seva && pip install -e .",
     )
+    # seva imports scipy and safetensors without declaring them
+    .pip_install("scipy", "safetensors")
+    # fail the build (not every container start) if an import is still missing
+    .run_commands("cd /opt/seva && python -c 'import seva.eval, seva.sampling, seva.model, seva.geometry, "
+                  "seva.modules.autoencoder, seva.modules.conditioner'")
     .env({"HF_HOME": f"{CACHE}/hf", "TORCH_HOME": f"{CACHE}/torch", "PYTHONUNBUFFERED": "1"})
 )
 
