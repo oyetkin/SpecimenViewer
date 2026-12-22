@@ -40,7 +40,9 @@ current height it glides to one the layers share before switching. See [`four_la
 - Frames may also be `.webp` or `.jpg`.
 
 **Memory.** Pictures are unpacked at launch and kept that way, at full resolution: a single 256-frame scan entirely, a
-bigger one up to a budget (about 1 GB on a Quest, 2.4 GB on a computer with 8 GB or more, 0.5 GB on a phone).
+bigger one up to a budget (about 1 GB on a Quest, 2.4 GB on a computer with 8 GB or more). Phones close a page that
+takes too much, so there it keeps 160 MB of pictures and the files of the nearest rings only. A tab that has crashed
+starts again with half the memory.
 The current ring and two above and below come first, then the rest of the layer, then the other layers. Where
 the browser allows it they stay in WebP's own colour format (I420), 0.35 MB for a 420x560 picture instead of 0.94.
 

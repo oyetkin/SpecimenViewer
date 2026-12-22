@@ -791,11 +791,26 @@ function b64bytes(s) {
 // pictures have no such form and take the full 4.
 const MOBILE = /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent) || (/Mac/.test(navigator.platform) && navigator.maxTouchPoints > 1);
 const HEADSET = /OculusBrowser|Quest/i.test(navigator.userAgent);
-const BUDGET = HEADSET ? 1000e6 : MOBILE ? 500e6 : (navigator.deviceMemory || 4) >= 8 ? 2400e6 : 1000e6;   // bytes
-const PARALLEL = 4;                      // pictures unpacked at the same time
+const PHONE = MOBILE && !HEADSET;        // phones and tablets: the system closes a page that takes too much
+// How often this tab has died with the viewer open: the mark is taken away when a page is left normally.
+const CRASHES = (() => {
+  try {
+    const s = sessionStorage, open = "viewer-open", count = "viewer-crashes";
+    const n = (+s.getItem(count) || 0) + (s.getItem(open) ? 1 : 0), mark = on => on ? s.setItem(open, "1") : s.removeItem(open);
+    s.setItem(count, n); mark(true);
+    addEventListener("pagehide", () => mark(false));
+    addEventListener("pageshow", () => mark(true));
+    document.addEventListener("visibilitychange", () => mark(!document.hidden || !!xr));
+    return Math.min(n, 3);
+  } catch (e) { return 0; }
+})();
+const LEAN = PHONE || CRASHES > 0;       // keep only the files of nearby rings, and hold the budget strictly
+const BUDGET = (HEADSET ? 1000e6 : PHONE ? 160e6 : (navigator.deviceMemory || 4) >= 8 ? 2400e6 : 1000e6) / 2 ** CRASHES;   // bytes
+const FILES = LEAN ? 60e6 / 2 ** CRASHES : Infinity;                // bytes of compressed ring files
+const PARALLEL = PHONE ? 2 : 4;          // pictures unpacked at the same time
 const bytesOf = L => L.width * L.height * (L.i420 ? 1.5 : 4);       // one unpacked picture of a layer
-// The current ring and two above and below always have to fit, whatever their form.
-const budget = () => { const L = S.layers[focus.layer]; return Math.max(BUDGET, 1.08 * Math.min(5, L.vframes) * L.hframes * bytesOf(L)); };
+// The current ring and two above and below always have to fit, whatever their form (not where memory is short).
+const budget = () => { if (LEAN) return BUDGET; const L = S.layers[focus.layer]; return Math.max(BUDGET, 1.08 * Math.min(5, L.vframes) * L.hframes * bytesOf(L)); };
 let held = 0;                            // bytes in the cache
 const cache = new Map();                 // key -> { w, h, buf (I420) } or { w, h, bmp }
 const spare = [];                        // buffers of dropped pictures, used again
@@ -845,7 +860,9 @@ function* plan() {                       // keys in the order to unpack them
 let todo = null, planned = 0, unpacking = 0, later = 0;
 function setFocus(layer, h, v) {
   if (todo && focus.layer === layer && focus.h === h && focus.v === v) return;
+  const moved = focus.layer !== layer || focus.v !== v;
   Object.assign(focus, { layer, h, v });
+  if (moved) loadRows();
   replan();
 }
 function replan() { todo = plan(); planned = 0; unpackMore(); }        // planned = bytes
@@ -932,11 +949,22 @@ function nearestReady(layer, hs, v, reach = 16) {
   return null;
 }
 
-// ---- pictures kept outside the page (-split): one file per row, all loaded into memory at launch.
-// Until a row has arrived, a picture that is needed right now is asked for on its own.
+// ---- pictures kept outside the page (-split): one file per row, all loaded into memory at launch
+// (LEAN: only those near the view, up to FILES bytes). Until a row has arrived, a picture that is needed right now is asked for on its own.
 const rowData = new Map(), rowLoading = new Map();
-const ROW_FILES = S.layers.reduce((n, L) => n + (L.rows ? L.rows.length : 0), 0);
-const loadedPart = () => ROW_FILES && rowData.size < ROW_FILES ? `   loading ${Math.floor(100 * rowData.size / ROW_FILES)}%` : "";
+function wantedRows() {                  // rows to have in memory: current layer first, rings nearest to the view first
+  const all = [];
+  S.layers.forEach((L, l) => (L.rows || []).forEach((url, r) =>
+    all.push({ L, r, url, cost: (l === focus.layer ? 0 : LEAN ? 2.5 : 100) + Math.abs(r - L.row[focus.v]) })));
+  all.sort((a, b) => a.cost - b.cost);
+  if (FILES === Infinity) return all;
+  let bytes = 0;
+  return all.filter(({ L, r }, i) => (bytes += L.sizes[r].reduce((a, b) => a + b, 0)) <= FILES || i === 0);
+}
+function loadedPart() {
+  const rows = wantedRows(), have = rows.filter(w => rowData.has(w.url)).length;
+  return have < rows.length ? `   loading ${Math.floor(100 * have / rows.length)}%` : "";
+}
 function loadRow(L, r) {
   const url = L.rows[r];
   if (rowData.has(url)) return Promise.resolve(rowData.get(url));
@@ -955,25 +983,22 @@ async function rowBytes(L, i, wholeRow = true) {
   const one = () => fetch(url, { headers: { Range: `bytes=${from}-${from + size - 1}` } })
     .then(x => x.status === 206 ? x.arrayBuffer() : Promise.reject(new Error("no ranges")))
     .then(b => new Uint8Array(b));
-  return wholeRow ? Promise.any([whole(), one()]) : one().catch(whole);
+  return wholeRow && !LEAN ? Promise.any([whole(), one()]) : one().catch(whole);
 }
-function loadAllRows() {                 // current layer first, rings nearest to the view first
-  const failed = new Map();
-  const next = async () => {
-    let best = null, cost = Infinity;
-    S.layers.forEach((L, l) => (L.rows || []).forEach((url, r) => {
-      const c = (l === focus.layer ? 0 : 100) + Math.abs(r - L.row[focus.v]) + 1000 * (failed.get(url) || 0);
-      if (c < cost && !rowData.has(url) && !rowLoading.has(url) && (failed.get(url) || 0) < 4) { cost = c; best = [L, r, url]; }
-    }));
-    if (!best) return;
-    await loadRow(best[0], best[1]).catch(e => {
-      console.warn(e); failed.set(best[2], (failed.get(best[2]) || 0) + 1);
+const failed = new Map();
+let rowSlots = 0;                        // free slots for downloads, set at launch
+function loadRows() {
+  const rows = wantedRows();
+  if (LEAN) { const keep = new Set(rows.map(w => w.url)); for (const url of [...rowData.keys()]) if (!keep.has(url)) rowData.delete(url); }
+  for (const { L, r, url } of rows) {
+    if (!rowSlots) return;
+    if (rowData.has(url) || rowLoading.has(url) || failed.get(url) >= 4) continue;
+    rowSlots--;
+    loadRow(L, r).catch(e => {
+      console.warn(e); failed.set(url, (failed.get(url) || 0) + 1);
       return new Promise(ok => setTimeout(ok, 1500));
-    });
-    updateHud();
-    return next();
-  };
-  for (let i = 0; i < 4; i++) next();
+    }).then(() => { rowSlots++; updateHud(); loadRows(); });
+  }
 }
 
 // ---- sources: per-frame images or an H.264 stream decoded with WebCodecs
@@ -1790,7 +1815,8 @@ let sources;
   await startUnpacking();
   fit();
   setLayer(state.layer);
-  loadAllRows();
+  rowSlots = LEAN ? 2 : 4;
+  loadRows();
 })();
 </script>
 </body>
