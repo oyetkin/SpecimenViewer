@@ -10,6 +10,7 @@
 export async function startViewer({ manifest, headTracking = false }) {
   const m = await (await fetch(manifest)).json();
   const base = manifest.replace(/[^/]*$/, "");
+  const labels = m.labels || ["photo", "SEVA synthetic"];       // caption for row 0 and for the rest
   const R = m.rows.length, C = m.cols.length;
   const img = document.getElementById("view");
   const info = document.getElementById("info");
@@ -58,7 +59,7 @@ export async function startViewer({ manifest, headTracking = false }) {
     }
     const e = m.rows[row], a = m.cols[col];
     info.textContent = `elevation ${e >= 0 ? "+" : ""}${e.toFixed(1)}°  ·  angle ${a.toFixed(1)}°  ·  ` +
-      `${row === 0 ? "photo" : "SEVA synthetic"}` + (info.dataset.load && loaded < R * C ? `  ·  loading ${info.dataset.load}` : "");
+      `${row === 0 ? labels[0] : labels[1]}` + (info.dataset.load && loaded < R * C ? `  ·  loading ${info.dataset.load}` : "");
   }
   // drag
   let drag = null;

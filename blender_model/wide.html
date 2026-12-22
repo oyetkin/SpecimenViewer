@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Purple flower: Blender model</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #1d1f22; color: #ddd; font: 14px system-ui, sans-serif; overflow: hidden; }
+  #bar { position: absolute; top: 0; left: 0; right: 0; padding: 8px 12px; background: rgba(0,0,0,.5); z-index: 2; }
+  #bar a { color: #9cf; }
+  #view { display: block; height: 100%; margin: 0 auto; touch-action: none; user-select: none; -webkit-user-drag: none; cursor: grab; }
+  #cam { position: absolute; right: 10px; bottom: 10px; width: 160px; opacity: .6; transform: scaleX(-1); border-radius: 6px; }
+  button { margin-left: 10px; }
+</style>
+</head>
+<body>
+<div id="bar"><b>Purple flower: Blender model</b> · <span id="info">loading…</span> · drag left/right to turn, up/down to rise to straight above · every picture is a Blender render · <a href="README.md">about</a>
+  <button id="head" hidden>Head tracking</button> <span id="headstatus"></span>
+  
+</div>
+<canvas id="view" aria-label="specimen view"></canvas>
+<video id="cam" playsinline muted hidden></video>
+<script type="module">
+import { startViewer } from "../synthetic_views/viewer.js";
+startViewer({ manifest: "wide/manifest.json", headTracking: false });
+</script>
+</body>
+</html>
