@@ -35,9 +35,14 @@ steps) or, without one, a single sweep. The viewer shows each layer at its neare
 current height it glides to one the layers share before switching. See [`four_layer/`](four_layer/).
 
 - `-frames360 N`: with a `scan.inf`, its horizontal numbers are then frame numbers, N to a full turn.
-- `-split DIR`: keeps the frames out of the page, one file per layer and row, loaded when needed. For big scans; the page then needs a web server.
+- `-split DIR`: keeps the frames out of the page, one file per layer and row, all loaded into memory at launch. For big scans; the page then needs a web server.
 - `-ring_elev DEG`: camera elevation of the lowest ring. VR then keeps real depth and an upright picture on the high rings, and moving your head up or down changes ring.
 - Frames may also be `.webp` or `.jpg`.
+
+**Memory.** Pictures are unpacked at launch and kept that way, at full resolution: a single 256-frame scan entirely, a
+bigger one up to a budget (about 1 GB on a Quest, 2.4 GB on a computer with 8 GB or more, 0.5 GB on a phone).
+The current ring and two above and below come first, then the rest of the layer, then the other layers. Where
+the browser allows it they stay in WebP's own colour format (I420), 0.35 MB for a 420x560 picture instead of 0.94.
 
 ## VR
 

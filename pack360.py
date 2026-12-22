@@ -771,7 +771,6 @@ const canvas = document.getElementById("view"), ctx = canvas.getContext("2d");
 const hud = document.getElementById("hud"), msg = document.getElementById("msg");
 const stage = document.getElementById("stage");
 const state = { layer: 0, h: Math.floor(H / 2), v: Math.floor(V / 2) };
-let shown = null;               // ImageBitmap currently on the canvas
 window.viewerStatus = "loading"; // read by tests
 
 function b64bytes(s) {
@@ -780,64 +779,203 @@ function b64bytes(s) {
   return u;
 }
 
-// ---- frame cache (LRU of decoded ImageBitmaps, shared by all layers)
-const MAX_CACHE = Math.max(64, Math.min(4000, Math.floor(300e6 / (S.width * S.height * 4))));
-const cache = new Map();
-function cacheGet(k) { const b = cache.get(k); if (b) { cache.delete(k); cache.set(k, b); } return b; }
-function cachePut(k, b) {
-  if (cache.has(k)) cache.get(k).close();
-  cache.set(k, b);
-  while (cache.size > MAX_CACHE) {
-    const [ok, ob] = cache.entries().next().value;
-    if (ob === shown) { cache.delete(ok); cache.set(ok, ob); if (cache.size <= MAX_CACHE + 1) break; continue; }
-    ob.close(); cache.delete(ok);
+// ---- unpacked pictures, kept in memory
+// Everything is loaded at launch and unpacked in this order until the memory budget is full: the
+// pictures next to the current view, the same view in the other layers, the current ring and two rings
+// above and below, the rest of the current layer, then the other layers.
+// A lossy WebP or JPEG holds its colour at half resolution (I420). Pictures stay in that form where the
+// browser can hand it over (ImageDecoder): 1.5 bytes a pixel instead of 4, with nothing lost.
+const MOBILE = /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent) || (/Mac/.test(navigator.platform) && navigator.maxTouchPoints > 1);
+const HEADSET = /OculusBrowser|Quest/i.test(navigator.userAgent);
+const BUDGET = HEADSET ? 1000e6 : MOBILE ? 500e6 : (navigator.deviceMemory || 4) >= 8 ? 2400e6 : 1000e6;   // bytes
+const PARALLEL = 4;                      // pictures unpacked at the same time
+const PIXELS = Math.max(...S.layers.map(L => L.width * L.height));
+const ALL_PICTURES = S.layers.reduce((n, L) => n + L.hframes * L.vframes, 0);
+let maxPictures = 64;                    // set by startUnpacking
+const cache = new Map();                 // key -> { w, h, buf (I420) } or { w, h, bmp }
+const spare = [];                        // buffers of dropped pictures, used again
+const peek = (layer, i) => cache.get(layer * KEY + i);
+
+// How far picture i of a layer is from the view in focus; smaller is unpacked earlier and dropped later.
+const focus = { layer: 0, h: 0, v: 0 };
+const NEAR = 24, RING = 32, OTHER = 1e5;
+function costOf(current, dh, dv) {       // null = one of the far ones, see farCost
+  const d = Math.abs(dh) + RING * Math.abs(dv);
+  if (current) return d <= NEAR ? d : Math.abs(dv) <= 2 ? 100 + d : null;
+  return dv === 0 && Math.abs(dh) <= 12 ? 50 + Math.abs(dh) : null;
+}
+// Far pictures count by ring and by their own column, not by the column in view. Otherwise every
+// sideways step would swap some of them for others.
+const farCost = (current, c, dv, n) => (current ? 1000 : OTHER) + RING * Math.abs(dv) + c / n;
+function rank(k) {
+  const l = Math.floor(k / KEY), i = k % KEY, L = S.layers[l], HL = L.hframes;
+  let dh = i % HL - L.col[focus.h];
+  if (L.wrap) dh -= HL * Math.round(dh / HL);
+  const dv = Math.floor(i / HL) - L.row[focus.v], here = l === focus.layer;
+  return costOf(here, dh, dv) ?? farCost(here, i % HL, dv, HL);
+}
+function stepsOf(L, current) {           // [cost, dv, dh, null] near a view and [cost, dv, null, column] far off, cheapest first
+  const name = current ? "stepsHere" : "stepsOther";
+  if (L[name]) return L[name];
+  const out = [], n = L.hframes, lo = L.wrap ? -Math.floor((n - 1) / 2) : 1 - n, hi = L.wrap ? Math.floor(n / 2) : n - 1;
+  for (let dv = 1 - L.vframes; dv < L.vframes; dv++) {
+    for (let dh = lo; dh <= hi; dh++) { const cost = costOf(current, dh, dv); if (cost !== null) out.push([cost, dv, dh, null]); }
+    if (!current || Math.abs(dv) > 2) for (let c = 0; c < n; c++) out.push([farCost(current, c, dv, n), dv, null, c]);
+  }
+  return L[name] = out.sort((a, b) => a[0] - b[0]);
+}
+function* plan() {                       // keys in the order to unpack them
+  const lists = S.layers.map((L, l) => ({ L, l, steps: stepsOf(L, l === focus.layer), at: 0 }));
+  lists.sort((a, b) => (b.l === focus.layer) - (a.l === focus.layer));
+  for (;;) {
+    let best = null;
+    for (const q of lists) if (q.at < q.steps.length && (!best || q.steps[q.at][0] < best.steps[best.at][0])) best = q;
+    if (!best) return;
+    const { L, l } = best, [, dv, dh, column] = best.steps[best.at++], r = L.row[focus.v] + dv;
+    let c = dh === null ? column : L.col[focus.h] + dh;
+    if (L.wrap) c = (c % L.hframes + L.hframes) % L.hframes;
+    if (r >= 0 && r < L.vframes && c >= 0 && c < L.hframes) yield l * KEY + r * L.hframes + c;
   }
 }
+let todo = null, planned = 0, unpacking = 0, later = 0;
+function setFocus(layer, h, v) {
+  if (todo && focus.layer === layer && focus.h === h && focus.v === v) return;
+  Object.assign(focus, { layer, h, v });
+  replan();
+}
+function replan() { todo = plan(); planned = 0; unpackMore(); }
+function unpackMore() {
+  clearTimeout(later);
+  if (!todo || !sources) return;
+  for (let n = 0; unpacking < PARALLEL && planned < maxPictures; n++) {
+    if (n === 400) { later = setTimeout(unpackMore, 4); return; }   // in small bites, VR has 14 ms a frame
+    const { value: k, done } = todo.next();
+    if (done) { todo = { next: () => ({ done: true }) }; return; }
+    planned++;
+    const l = Math.floor(k / KEY), i = k % KEY;
+    if (cache.has(k) || !sources[l].ready(i)) continue;
+    unpacking++;
+    sources[l].get(i).finally(() => { unpacking--; unpackMore(); });
+  }
+}
+function cachePut(k, p) {
+  if (cache.has(k)) release(cache.get(k));
+  cache.set(k, p);
+  if (cache.size > maxPictures * 1.05) { // drop the farthest ones, never one that is planned
+    const far = [...cache.keys()].map(q => [rank(q), q]).sort((a, b) => b[0] - a[0]);
+    for (const [, q] of far.slice(0, cache.size - maxPictures)) { release(cache.get(q)); cache.delete(q); }
+  }
+}
+function release(p) { if (p.bmp) p.bmp.close(); else if (spare.length < 64) spare.push(p.buf); }
 
-// ---- frames kept outside the page (-split): one file per row. Until a row has arrived, the
-// frame that is needed right now is asked for on its own.
-const rowData = new Map(), rowLoading = new Map(), ROWS_KEPT = 30;
+let i420 = false;                        // pictures are kept as I420
+async function unpack(bytes, L) {
+  if (i420) {
+    const dec = new ImageDecoder({ data: bytes, type: S.mime });
+    try {
+      const { image } = await dec.decode(), w = L.width, h = L.height;
+      try {
+        if (image.format === "I420") {
+          const cw = (w + 1) >> 1, ch = (h + 1) >> 1, size = w * h + 2 * cw * ch;
+          const at = spare.findIndex(b => b.length === size), buf = at >= 0 ? spare.splice(at, 1)[0] : new Uint8Array(size);
+          await image.copyTo(buf, { layout: [{ offset: 0, stride: w }, { offset: w * h, stride: cw }, { offset: w * h + cw * ch, stride: cw }] });
+          if (!S.color) S.color = image.colorSpace.toJSON();
+          return { w, h, buf };
+        }
+      } finally { image.close(); }
+    } finally { dec.close(); }
+  }
+  return { w: L.width, h: L.height, bmp: await createImageBitmap(new Blob([bytes], { type: S.mime })) };
+}
+function paint(p) {                      // draw a picture on the page's canvas
+  if (p.bmp) { ctx.drawImage(p.bmp, 0, 0, canvas.width, canvas.height); return; }
+  const f = new VideoFrame(p.buf, { format: "I420", codedWidth: p.w, codedHeight: p.h, timestamp: 0, colorSpace: S.color });
+  ctx.drawImage(f, 0, 0, canvas.width, canvas.height);
+  f.close();
+}
+async function startUnpacking() {        // find out what this browser can do, then set the number of pictures to keep
+  if (S.codec !== "h264" && "ImageDecoder" in window && "VideoFrame" in window) {
+    try {
+      const u = S.layers[0].rows ? await rowBytes(S.layers[0], 0) : b64bytes(S.layers[0].images[0]);
+      i420 = true;
+      const p = await unpack(u, S.layers[0]);
+      i420 = !!p.buf && S.color.matrix === "smpte170m";   // the colours the VR shader converts
+      if (i420) new VideoFrame(p.buf, { format: "I420", codedWidth: p.w, codedHeight: p.h, timestamp: 0, colorSpace: S.color }).close();
+    } catch (e) { i420 = false; }
+  }
+  maxPictures = Math.max(64, Math.min(ALL_PICTURES, Math.floor(BUDGET / (PIXELS * (i420 ? 1.5 : 4)))));
+}
+// The unpacked picture nearest to one that is not ready yet (same ring first), so that the view keeps
+// moving instead of standing still. `hs` are
+// frames that must all be there (the two eyes); they move together.
+function nearestReady(layer, hs, v, reach = 16) {
+  for (const dv of [0, -1, 1, -2, 2]) {
+    if (v + dv < 0 || v + dv >= V) continue;
+    for (let n = 0; n <= 2 * reach; n++) {
+      const s = n % 2 ? (n + 1) / 2 : -n / 2, at = hs.map(h => S.wrap ? ((h + s) % H + H) % H : h + s);
+      if (at.every(h => h >= 0 && h < H && peek(layer, frameOf(layer, h, v + dv)))) return { hs: at, v: v + dv, exact: n === 0 && dv === 0 };
+    }
+  }
+  return null;
+}
+
+// ---- pictures kept outside the page (-split): one file per row, all loaded into memory at launch.
+// Until a row has arrived, a picture that is needed right now is asked for on its own.
+const rowData = new Map(), rowLoading = new Map();
+const ROW_FILES = S.layers.reduce((n, L) => n + (L.rows ? L.rows.length : 0), 0);
+const loadedPart = () => ROW_FILES && rowData.size < ROW_FILES ? `   loading ${Math.floor(100 * rowData.size / ROW_FILES)}%` : "";
 function loadRow(L, r) {
   const url = L.rows[r];
   if (rowData.has(url)) return Promise.resolve(rowData.get(url));
   if (!rowLoading.has(url)) rowLoading.set(url, fetch(url).then(x => {
     if (!x.ok) throw new Error(url + ": " + x.status);
     return x.arrayBuffer();
-  }).then(b => {
-    rowData.set(url, b);
-    while (rowData.size > ROWS_KEPT) rowData.delete(rowData.keys().next().value);
-    return b;
-  }).finally(() => rowLoading.delete(url)));
+  }).then(b => { rowData.set(url, b); replan(); return b; }).finally(() => rowLoading.delete(url)));
   return rowLoading.get(url);
 }
 async function rowBytes(L, i) {
   const r = Math.floor(i / L.hframes), c = i % L.hframes, url = L.rows[r], size = L.sizes[r][c];
   if (!L.starts) L.starts = L.sizes.map(s => { let t = 0; return s.map(n => (t += n) - n); });
   const from = L.starts[r][c], cut = b => new Uint8Array(b, from, size);
-  if (rowData.has(url)) { const b = rowData.get(url); rowData.delete(url); rowData.set(url, b); return cut(b); }
+  if (rowData.has(url)) return cut(rowData.get(url));
   const whole = loadRow(L, r).then(cut);
   const one = fetch(url, { headers: { Range: `bytes=${from}-${from + size - 1}` } })
     .then(x => x.status === 206 ? x.arrayBuffer() : Promise.reject(new Error("no ranges")))
     .then(b => new Uint8Array(b));
   return Promise.any([whole, one]);
 }
-function loadRowsAround(layer, v) {
-  const L = S.layers[layer];
-  if (L.rows) for (const d of [0, 1, -1, 2, -2]) if (v + d >= 0 && v + d < V) loadRow(L, L.row[v + d]).catch(() => {});
+function loadAllRows() {                 // current layer first, rings nearest to the view first
+  const failed = new Map();
+  const next = async () => {
+    let best = null, cost = Infinity;
+    S.layers.forEach((L, l) => (L.rows || []).forEach((url, r) => {
+      const c = (l === focus.layer ? 0 : 100) + Math.abs(r - L.row[focus.v]) + 1000 * (failed.get(url) || 0);
+      if (c < cost && !rowData.has(url) && !rowLoading.has(url) && (failed.get(url) || 0) < 4) { cost = c; best = [L, r, url]; }
+    }));
+    if (!best) return;
+    await loadRow(best[0], best[1]).catch(e => {
+      console.warn(e); failed.set(best[2], (failed.get(best[2]) || 0) + 1);
+      return new Promise(ok => setTimeout(ok, 1500));
+    });
+    updateHud();
+    return next();
+  };
+  for (let i = 0; i < 4; i++) next();
 }
 
 // ---- sources: per-frame images or an H.264 stream decoded with WebCodecs
 function imageSource(L, li) {
   const pending = new Map();
   return {
+    ready: i => !L.rows || rowData.has(L.rows[Math.floor(i / L.hframes)]),
     get(i) {
-      const k = li * KEY + i, hit = cacheGet(k);
+      const k = li * KEY + i, hit = cache.get(k);
       if (hit) return Promise.resolve(hit);
       if (pending.has(i)) return pending.get(i);
       const p = Promise.resolve(L.rows ? rowBytes(L, i) : b64bytes(L.images[i]))
-        .then(u => createImageBitmap(new Blob([u], { type: S.mime })))
-        .then(b => { cachePut(k, b); pending.delete(i); return b; },
-              e => { pending.delete(i); console.error(e); return null; });
+        .then(u => unpack(u, L))
+        .then(b => { cachePut(k, b); return b; }, e => { console.error(e); return null; })
+        .finally(() => pending.delete(i));
       pending.set(i, p);
       return p;
     }
@@ -876,19 +1014,20 @@ function h264Source(L, li) {
         const i = f.timestamp;
         const b = await createImageBitmap(f, 0, 0, L.width, L.height);
         f.close();
-        cachePut(li * KEY + i, b);
+        cachePut(li * KEY + i, { w: L.width, h: L.height, bmp: b });
       }
     }).catch(e => { console.error(e); }).finally(() => pendingGop.delete(s));
     pendingGop.set(s, p);
     return p;
   }
   return {
+    ready: () => true,
     async get(i) {
       const k = li * KEY + i;
-      let b = cacheGet(k);
+      let b = cache.get(k);
       if (b) return b;
       await decodeGop(gopStart[i]);
-      return cacheGet(k);
+      return cache.get(k);
     }
   };
 }
@@ -901,34 +1040,29 @@ function fit() {
   canvas.style.width = cw + "px"; canvas.style.height = ch + "px";
   canvas.width = Math.round(cw * dpr); canvas.height = Math.round(ch * dpr);
   ctx.imageSmoothingQuality = "high";
-  if (shown) ctx.drawImage(shown, 0, 0, canvas.width, canvas.height);
+  if (sources) show();
 }
-let want = 0;
+let want = 0, hudText = "";
+function updateHud() { hud.textContent = hudText + loadedPart(); }
 async function show() {
   const tok = ++want, { layer, h, v } = state, L = S.layers[layer], idx = frameOf(layer, h, v);
   const HL = L.hframes, VL = L.vframes, hl = idx % HL, vl = Math.floor(idx / HL);
-  hud.textContent = `${L.name}   h ${(+L.hAngles[hl]).toFixed(1)}°` + (V > 1 ? `   v ${L.vAngles[vl]}°` : "")
-                  + `   [${hl + 1}/${HL}${VL > 1 ? `, ${vl + 1}/${VL}` : ""}]` + (V > 1 && VL === 1 ? "   one height only" : "");
-  const b = await sources[layer].get(idx);
-  if (tok !== want || !b) return;
-  shown = b;
-  ctx.drawImage(b, 0, 0, canvas.width, canvas.height);
+  hudText = `${L.name}   h ${(+L.hAngles[hl]).toFixed(1)}°` + (V > 1 ? `   v ${L.vAngles[vl]}°` : "")
+          + `   [${hl + 1}/${HL}${VL > 1 ? `, ${vl + 1}/${VL}` : ""}]` + (V > 1 && VL === 1 ? "   one height only" : "");
+  updateHud();
+  if (!xr) setFocus(layer, h, v);
+  let p = peek(layer, idx);
+  if (!p) {
+    const near = nearestReady(layer, [h], v);
+    if (near) paint(peek(layer, frameOf(layer, near.hs[0], near.v)));
+    p = await sources[layer].get(idx);
+    if (tok !== want) return;
+    p = peek(layer, idx);                  // (gone again if the view has moved far away meanwhile)
+    if (!p) return;
+  }
+  paint(p);
   if (window.viewerStatus !== "ready") { window.viewerStatus = document.body.dataset.status = "ready"; msg.style.display = "none"; }
   writeHash();
-  prefetch(layer, h, v);
-}
-let pfTimer = 0;
-function prefetch(layer, h, v) {
-  clearTimeout(pfTimer);
-  pfTimer = setTimeout(() => {
-    S.layers.forEach((_, l) => { if (l !== layer) sources[l].get(frameOf(l, h, S.layers[l].snap[v])); });  // instant layer switching
-    loadRowsAround(layer, v);
-    const near = [[h + 1, v], [h - 1, v], [h + 8, v], [h - 8, v], [h, v + 1], [h, v - 1]];
-    for (const [hh, vv] of near) {
-      const hx = S.wrap ? ((hh % H) + H) % H : hh;
-      if (hx >= 0 && hx < H && vv >= 0 && vv < V) sources[layer].get(frameOf(layer, hx, vv));
-    }
-  }, 120);
 }
 function setMsg(t) { msg.textContent = t; msg.style.display = "block"; window.viewerStatus = document.body.dataset.status = "error: " + t; }
 
@@ -952,7 +1086,7 @@ function setLayer(l) {
       if (state.v === goal || state.v === before) { state.v = goal; show().then(() => setTimeout(() => { if (tok === switching) finish(); }, 60)); return; }
       show().then(() => setTimeout(step, 30));
     };
-    const finish = finishSwitch = () => { switching++; finishSwitch = null; state.v = goal; state.layer = l; if (xr) xr.want = [-1, -1]; show(); };
+    const finish = finishSwitch = () => { switching++; finishSwitch = null; state.v = goal; state.layer = l; show(); };
     step();
     return;
   }
@@ -1047,8 +1181,8 @@ function viewV() {                       // dragged ring plus the head-tracking 
 // picture is rolled back upright; what is left between the two is the true sideways parallax.
 const RINGS = V > 1 && S.ringElev !== null && S.ringElev !== undefined;
 const MAX_RING_DEG = 24;
-function shownElev() { const L = S.layers[state.layer]; return L.vAngles[L.row[viewV()]]; }
-function ringElev() { return (S.ringElev + shownElev()) * Math.PI / 180; }
+function shownElev(v = viewV()) { const L = S.layers[state.layer]; return L.vAngles[L.row[v]]; }
+function ringElev(v) { return (S.ringElev + shownElev(v)) * Math.PI / 180; }
 function ringWiden() { return RINGS ? 1 / Math.max(0.05, Math.cos(ringElev())) : 1; }
 function stereoFrames() {
   if (!RINGS) return stereo;
@@ -1067,18 +1201,18 @@ function eyeFrames() {
   }
   return xr && xr.swap ? [r, l] : [l, r];
 }
-function eyeRoll(idx) {                  // radians that bring frame idx level with the middle view
+function eyeRoll(idx, v) {                  // radians that bring frame idx level with the middle view
   if (!RINGS) return 0;
   let d = idx - state.h - stereoFrames() / 2;
   if (S.wrap) d -= H * Math.round(d / H);
-  return S.ringRoll * d * STEP_DEG * Math.PI / 180 * Math.sin(ringElev());
+  return S.ringRoll * d * STEP_DEG * Math.PI / 180 * Math.sin(ringElev(v));
 }
 
 // panel buttons (4 x 2), usable by poking with a fingertip, pinch-pointing, or controller trigger
 const PANEL_BUTTONS = [
   { label: "◀ Layer", act: () => vrLayer(-1), dim: () => S.layers.length < 2 },
   { label: "Layer ▶", act: () => vrLayer(1), dim: () => S.layers.length < 2 },
-  { label: "Swap eyes", act: () => { xr.swap = !xr.swap; xr.want = [-1, -1]; }, on: () => xr.swap },
+  { label: "Swap eyes", act: () => { xr.swap = !xr.swap; }, on: () => xr.swap },
   { label: "Exit VR", act: () => xr.session.end() },
   { label: "Depth −", act: () => vrDepth(-1) },
   { label: "Depth +", act: () => vrDepth(1) },
@@ -1101,11 +1235,11 @@ function vrSize(f) {                     // f = factor, 0 = back to 1
 function vrLayer(d) {
   if (S.layers.length < 2) return;
   setLayer((state.layer + d + S.layers.length) % S.layers.length);
-  xr.want = [-1, -1];
+ 
 }
 function vrDepth(d) {
   const s = Math.sign(stereo) || 1, m = Math.max(1, Math.min(Math.floor(H / 4), Math.abs(stereo) + d));
-  stereo = s * m; xr.want = [-1, -1];
+  stereo = s * m;
 }
 
 function vrInit(session) {
@@ -1116,9 +1250,13 @@ function vrInit(session) {
               void main(){ uv=t; gl_Position=P*V*vec4(p,1.0); }`;
   const fs = `precision mediump float; varying vec2 uv; uniform sampler2D tex;
               uniform vec2 roll; uniform float aspect;   // (cos, sin) turn of the picture about its centre
+              uniform sampler2D texU, texV; uniform float i420;   // photos kept as I420 (BT.601, video range)
               void main(){ vec2 d=(uv-0.5)*vec2(aspect,1.0);
                 d=vec2(roll.x*d.x-roll.y*d.y, roll.y*d.x+roll.x*d.y);
-                gl_FragColor=texture2D(tex,d/vec2(aspect,1.0)+0.5); }`;
+                vec2 q=d/vec2(aspect,1.0)+0.5; vec4 c=texture2D(tex,q);
+                if(i420>0.5){ float y=1.16438*(c.r-0.06275), u=texture2D(texU,q).r-0.50196, v=texture2D(texV,q).r-0.50196;
+                  c=vec4(y+1.59603*v, y-0.39176*u-0.81297*v, y+2.01723*u, 1.0); }
+                gl_FragColor=c; }`;
   const sh = (type, src) => { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
     if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s)); return s; };
   const prog = gl.createProgram();
@@ -1137,7 +1275,7 @@ function vrInit(session) {
     session, gl, prog, swap: S.swapEyes !== false, spin: false, layout: null, scale: 1, drags: new Map(), moves: new Map(), pinch2: null, settle: 0,
     headMode: S.headFrames > 0 ? (S.headReverse === false ? 1 : 2) : 0, headOff: 0, headOffV: 0,
     roll: [0, 0],
-    tex: [tex(), tex()], shownIdx: [-1, -1], want: [-1, -1],
+    pic: [0, 1].map(() => ({ y: tex(), u: tex(), v: tex(), w: 0, h: 0, i420: false })), shownIdx: [-1, -1], asked: new Set(),
     labelTex: tex(), labelCanvas: label, labelText: "",
     panelTex: tex(), panelCanvas: panel, panelKey: "", hover: -1,
     dotTex: tex([90, 220, 255, 255]), handleTex: tex([110, 110, 120, 255]),
@@ -1148,7 +1286,8 @@ function vrInit(session) {
     loc: { p: gl.getAttribLocation(prog, "p"), t: gl.getAttribLocation(prog, "t"),
            P: gl.getUniformLocation(prog, "P"), V: gl.getUniformLocation(prog, "V"),
            tex: gl.getUniformLocation(prog, "tex"), roll: gl.getUniformLocation(prog, "roll"),
-           aspect: gl.getUniformLocation(prog, "aspect") }
+           aspect: gl.getUniformLocation(prog, "aspect"), i420: gl.getUniformLocation(prog, "i420"),
+           texU: gl.getUniformLocation(prog, "texU"), texV: gl.getUniformLocation(prog, "texV") }
   };
   session.updateRenderState({ baseLayer: new XRWebGLLayer(session, gl) });
   return gl;
@@ -1209,7 +1348,7 @@ function pressButton(i) {
   const now = performance.now();
   if (i < 0 || now - xr.lastPress < 350) return;
   xr.lastPress = now;
-  if (i >= 200) { setLayer(i - 200); xr.want = [-1, -1]; return; }
+  if (i >= 200) { setLayer(i - 200); return; }
   if (i >= 100) {                          // page link: the next page re-enters VR where the browser allows
     const L = LINKS[i - 100];
     if (L && !L.here) location.href = L.url.split("#")[0];
@@ -1258,22 +1397,49 @@ function vrPhotoGeometry() {             // photo 0.8 m tall at size 1, label ju
   }
 }
 
-function vrUpload(eye, idx) {          // fetch the decoded frame and put it on that eye's texture
-  const f = frameOf(state.layer, idx, viewV()), k = state.layer * KEY + f, roll = eyeRoll(idx);
-  if (xr.want[eye] === k) return;
-  xr.want[eye] = k;
-  sources[state.layer].get(f).then(b => {
-    if (!xr || !b || xr.want[eye] !== k) return;
-    const gl = xr.gl;
-    gl.bindTexture(gl.TEXTURE_2D, xr.tex[eye]);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, b);
-    xr.shownIdx[eye] = k; xr.roll[eye] = roll;
+function vrPictures() {                // put the two eyes' pictures on their textures
+  const [l, r] = eyeFrames(), v = viewV(), layer = state.layer;
+  setFocus(layer, viewH(), v);
+  const best = nearestReady(layer, [l, r], v);
+  if (!best || !best.exact) for (const h of [l, r]) {   // ask for the exact ones ahead of everything else
+    const f = frameOf(layer, h, v);
+    if (!peek(layer, f) && xr.asked.size < 8 && !xr.asked.has(layer * KEY + f)) {
+      const k = layer * KEY + f, asked = xr.asked;
+      asked.add(k); sources[layer].get(f).finally(() => asked.delete(k));
+    }
+  }
+  if (!best) return;
+  best.hs.forEach((h, eye) => {
+    const f = frameOf(layer, h, best.v), k = layer * KEY + f;
+    xr.roll[eye] = eyeRoll(h, best.v);
+    if (xr.shownIdx[eye] === k) return;
+    xr.shownIdx[eye] = k;
+    vrUpload(xr.pic[eye], peek(layer, f));
   });
+}
+function vrUpload(t, p) {
+  const gl = xr.gl, cw = (p.w + 1) >> 1, ch = (p.h + 1) >> 1, n = p.w * p.h;
+  t.i420 = !!p.buf;
+  if (p.bmp) {
+    gl.bindTexture(gl.TEXTURE_2D, t.y);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, p.bmp);
+    return;
+  }
+  const fresh = t.w !== p.w || t.h !== p.h;
+  gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+  for (const [tex, w, h, at] of [[t.y, p.w, p.h, 0], [t.u, cw, ch, n], [t.v, cw, ch, n + cw * ch]]) {
+    const plane = p.buf.subarray(at, at + w * h);
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    if (fresh) gl.texImage2D(gl.TEXTURE_2D, 0, gl.LUMINANCE, w, h, 0, gl.LUMINANCE, gl.UNSIGNED_BYTE, plane);
+    else gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, w, h, gl.LUMINANCE, gl.UNSIGNED_BYTE, plane);
+  }
+  gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
+  t.w = p.w; t.h = p.h;
 }
 
 function vrTextures() {
   const t = `${S.layers[state.layer].name}   ${(+S.hAngles[viewH()]).toFixed(1)}°` +
-            (V > 1 ? `   v ${shownElev()}°` : "") + `   depth ${Math.abs(stereo) * STEP_DEG | 0}°   ✥ grab to move`;
+            (V > 1 ? `   v ${shownElev()}°` : "") + `   depth ${Math.abs(stereo) * STEP_DEG | 0}°   ✥ grab to move` + loadedPart();
   const gl = xr.gl;
   if (t !== xr.labelText) {
     xr.labelText = t;
@@ -1374,7 +1540,7 @@ function vrInput(frame, dt) {
       if (V > 1 && Math.abs(ax[1]) > 0.15) {
         xr.stickAcc[1] += -ax[1] * dt * 8 * VS;
         const n = Math.trunc(xr.stickAcc[1]);
-        if (n) { setV(state.v + n); xr.stickAcc[1] -= n; xr.want = [-1, -1]; }
+        if (n) { setV(state.v + n); xr.stickAcc[1] -= n; }
       } else if (V === 1 && Math.abs(ax[1]) > 0.15) {
         xr.scale = Math.max(MIN_SCALE, Math.min(MAX_SCALE, xr.scale * Math.exp(-ax[1] * dt * 0.7)));   // up = bigger
         vrPhotoGeometry();
@@ -1383,7 +1549,7 @@ function vrInput(frame, dt) {
       const press = (i, fn) => { const b = gp.buttons[i], k = key + i, was = xr.buttons.get(k);
         const now = !!(b && b.pressed); if (now && !was) fn(); xr.buttons.set(k, now); };
       press(4, () => vrLayer(1));
-      press(5, () => { xr.swap = !xr.swap; xr.want = [-1, -1]; });
+      press(5, () => { xr.swap = !xr.swap; });
     }
   }
   xr.hover = hover;
@@ -1502,14 +1668,13 @@ function vrFrame(t, frame) {
     }
     xr.headOff = Math.max(-lim, Math.min(lim, Math.round(ang / STEP_DEG * ringWiden()) * HS * (xr.headMode === 2 ? -1 : 1)));
   } else xr.headOff = xr.headOffV = 0;
-  const [l, r] = eyeFrames();
-  vrUpload(0, l); vrUpload(1, r);
+  vrPictures();
   vrTextures();
   const gl = xr.gl, layer = s.renderState.baseLayer, Lc = xr.loc, Ly = xr.layout;
   gl.bindFramebuffer(gl.FRAMEBUFFER, layer.framebuffer);
   gl.enable(gl.DEPTH_TEST);
   gl.clearColor(0.09, 0.09, 0.1, 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-  gl.useProgram(xr.prog); gl.uniform1i(Lc.tex, 0); gl.uniform1f(Lc.aspect, S.width / S.height); gl.activeTexture(gl.TEXTURE0);
+  gl.useProgram(xr.prog); gl.uniform1i(Lc.tex, 0); gl.uniform1i(Lc.texU, 1); gl.uniform1i(Lc.texV, 2); gl.uniform1f(Lc.aspect, S.width / S.height); gl.activeTexture(gl.TEXTURE0);
   const bind = buf => {
     gl.bindBuffer(gl.ARRAY_BUFFER, buf);
     gl.enableVertexAttribArray(Lc.p); gl.vertexAttribPointer(Lc.p, 3, gl.FLOAT, false, 20, 0);
@@ -1531,7 +1696,13 @@ function vrFrame(t, frame) {
     gl.uniformMatrix4fv(Lc.V, false, view.transform.inverse.matrix);
     const eye = view.eye === "right" ? 1 : view.eye === "left" ? 0 : Math.min(i, 1);
     gl.uniform2f(Lc.roll, Math.cos(xr.roll[eye]), Math.sin(xr.roll[eye]));
-    draw(Ly.photo, xr.tex[eye]);
+    const pic = xr.pic[eye];
+    gl.uniform1f(Lc.i420, pic.i420 ? 1 : 0);
+    gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, pic.u);
+    gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, pic.v);
+    gl.activeTexture(gl.TEXTURE0);
+    draw(Ly.photo, pic.y);
+    gl.uniform1f(Lc.i420, 0);
     gl.uniform2f(Lc.roll, 1, 0);
     draw(Ly.label, xr.labelTex);
     if (Ly.side) draw(Ly.side, xr.sideTex);
@@ -1602,8 +1773,10 @@ let sources;
     enterVR().catch(e => console.error(e));
   });
   readHash();
+  await startUnpacking();
   fit();
   setLayer(state.layer);
+  loadAllRows();
 })();
 </script>
 </body>

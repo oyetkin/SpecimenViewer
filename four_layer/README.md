@@ -41,8 +41,8 @@ browser, not on a real one.
 
 ## Files
 
-`1_real_scan/` to `4_point_cloud/` hold the pictures, one file per ring: its 256 WebP images one after the other (an image program shows only the first). The page loads a ring when it is needed, so it
-has to be on a web server (`python -m http.server`), not opened from disk.
+`1_real_scan/` to `4_point_cloud/` hold the pictures, one file per ring: its 256 WebP images one after the other (an image program shows only the first). The page loads all of them
+(172 MB) into memory at launch and unpacks as many as fit, nearest rings first. It has to be on a web server (`python -m http.server`), not opened from disk.
 
 ```bash
 cd blender_model
