@@ -45,6 +45,11 @@ const CACHE = 48;            // frame textures kept on the GPU
 const rig = LF.rig;
 const W = rig.W, H = rig.H, N = LF.frames.length;
 const STEP = 2 * Math.PI / rig.per_turn;
+// each picture's turntable angle and height above the sweep, in radians
+const VIEWS = LF.views || LF.frames.map((_, i) => [i * STEP, 0]);
+const PLATES = LF.plates || [{ elev: 0, img: LF.plate }];   // backdrop per camera height
+const DIRS = VIEWS.map(([az, el]) => viewDir(az, el));
+function viewDir(az, el) { const e = rig.elev + el; return [Math.cos(e) * Math.sin(az), Math.sin(e), Math.cos(e) * Math.cos(az)]; }
 document.getElementById("title").textContent = LF.title + " - light field";
 document.title = LF.title + " - light field";
 
@@ -179,7 +184,7 @@ for (let i = 0; i < K; i++) {
   depthFbo.push(f);
 }
 gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-let plateTex = null;
+let plateTex = [];
 
 // ------------------------------------------------------------------ frame texture cache
 const texCache = new Map();   // frame index -> texture (insertion order = LRU)
@@ -203,13 +208,10 @@ function getTex(i) {
 
 // ------------------------------------------------------------------ view state
 const view = { az: 0, el: 0, zoom: 1, panX: 0, panY: 0, proxy: 0, mark: false };
-function sources(az) {
-  // the K captured frames nearest in spin angle (circular, one turn = per_turn frames)
-  const k = ((az / STEP) % rig.per_turn + rig.per_turn) % rig.per_turn;
-  const c = [];
-  for (let i = 0; i < N; i++) { let d = Math.abs(i - k); d = Math.min(d, rig.per_turn - d); c.push([d, i]); }
-  c.sort((a, b) => a[0] - b[0]);
-  return c.slice(0, K).map(x => x[1]);
+function nearest(az, el, n) {             // the n pictures taken from the closest directions
+  const d = viewDir(az, el);
+  return DIRS.map((v, i) => [-(v[0] * d[0] + v[1] * d[1] + v[2] * d[2]), i])
+    .sort((a, b) => a[0] - b[0]).slice(0, n).map(x => x[1]);
 }
 
 function setProj(P, R, f, pan) {
@@ -218,7 +220,9 @@ function setProj(P, R, f, pan) {
 }
 
 function draw() {
-  const src = sources(view.az);
+  const el = view.el * Math.PI / 180;
+  const near = nearest(view.az, el, 13);          // the first K are used, the rest are loaded ahead
+  const src = near.slice(0, K);
   const tex = src.map(getTex);
   const ready = tex.every(t => t);
   // shadow maps of the proxy from each source photo
@@ -228,7 +232,7 @@ function draw() {
   gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(2.0, 8.0);   // slope-scaled bias against acne at grazing angles
   const SR = [];
   for (let i = 0; i < K; i++) {
-    const R = viewRot(src[i] * STEP, 0); SR.push(R);
+    const R = viewRot(...VIEWS[src[i]]); SR.push(R);
     gl.bindFramebuffer(gl.FRAMEBUFFER, depthFbo[i]); gl.clear(gl.DEPTH_BUFFER_BIT);
     setProj(depthProg, R, rig.f, [0, 0]);
     gl.drawElements(gl.TRIANGLES, faces.length, gl.UNSIGNED_INT, 0);
@@ -239,16 +243,18 @@ function draw() {
   gl.viewport(0, 0, canvas.width, canvas.height);
   gl.clearColor(0, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
   // backdrop plate (the camera never moved, so neither does the backdrop)
-  if (plateTex) {
+  if (plateTex.length) {
+    let p = 0;
+    PLATES.forEach((q, i) => { if (Math.abs(q.elev - el) < Math.abs(PLATES[p].elev - el)) p = i; });
     gl.disable(gl.DEPTH_TEST); gl.useProgram(plateProg.p); gl.bindVertexArray(quadVao);
-    gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, plateTex); gl.uniform1i(plateProg.u.uTex, 0);
+    gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, plateTex[p]); gl.uniform1i(plateProg.u.uTex, 0);
     gl.uniform3f(plateProg.u.uZ, view.zoom, view.panX, view.panY);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
   }
   // light field pass
   gl.enable(gl.DEPTH_TEST); gl.useProgram(lfProg.p); gl.bindVertexArray(vao);
   gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
-  const Rn = viewRot(view.az, view.el * Math.PI / 180);
+  const Rn = viewRot(view.az, el);
   setProj(lfProg, Rn, rig.f * view.zoom, [view.panX, view.panY]);
   gl.uniform3fv(lfProg.u.uCn, centre(Rn));
   gl.uniformMatrix3fv(lfProg.u.uSR, false, new Float32Array(SR.flatMap(R => Array.from(glMat3(R)))));
@@ -268,9 +274,7 @@ function draw() {
   const deg = ((view.az * 180 / Math.PI) % 360 + 360) % 360;
   document.getElementById("read").textContent =
     `turn ${deg.toFixed(1)}\u00b0  height ${view.el >= 0 ? "+" : ""}${view.el.toFixed(1)}\u00b0  zoom ${view.zoom.toFixed(2)}x`;
-  // warm the cache around the current angle
-  const k = Math.round(((view.az / STEP) % rig.per_turn + rig.per_turn) % rig.per_turn);
-  for (let d = -4; d <= 4; d++) { const j = ((k + d) % N + N) % N; if (!texCache.has(j)) getTex(j); }
+  for (const j of near) if (!texCache.has(j)) getTex(j);
   return ready;
 }
 
@@ -292,7 +296,9 @@ window.addEventListener("resize", resize);
 
 // ------------------------------------------------------------------ input
 const elevIn = document.getElementById("elev");
-function setEl(v) { view.el = Math.max(-60, Math.min(60, v)); elevIn.value = view.el; requestDraw(); }
+const EL_MAX = Math.max(60, ...PLATES.map(p => Math.round(p.elev * 180 / Math.PI)));
+elevIn.max = EL_MAX;
+function setEl(v) { view.el = Math.max(-60, Math.min(EL_MAX, v)); elevIn.value = view.el; requestDraw(); }
 elevIn.addEventListener("input", () => setEl(parseFloat(elevIn.value)));
 const ptrs = new Map(); let pinch0 = null;
 canvas.addEventListener("pointerdown", e => { canvas.setPointerCapture(e.pointerId); ptrs.set(e.pointerId, [e.clientX, e.clientY]); stopSpin(); });
@@ -328,9 +334,13 @@ window.addEventListener("keydown", e => {
 
 // ------------------------------------------------------------------ start
 (async () => {
-  const bm = await createImageBitmap(new Blob([b64bytes(LF.plate)], { type: "image/jpeg" }));
-  plateTex = makeTex(W, H, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, gl.LINEAR);
-  gl.bindTexture(gl.TEXTURE_2D, plateTex); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, bm);
+  const texs = [];
+  for (const p of PLATES) {
+    const bm = await createImageBitmap(new Blob([b64bytes(p.img)], { type: "image/jpeg" }));
+    texs.push(makeTex(W, H, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, gl.LINEAR));
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, bm);
+  }
+  plateTex = texs;
   document.getElementById("msg").textContent = "";
   resize();
 })();
@@ -341,7 +351,7 @@ window.lfRender = async function (azDeg, elDeg, zoom = 1, proxy = 0, mark = 0) {
   if (!window.lfNative) { window.lfNative = true; canvas.width = W; canvas.height = H; }
   Object.assign(view, { az: azDeg * Math.PI / 180, zoom, proxy: +proxy }); view.el = elDeg; elevIn.value = elDeg;
   for (let t = 0; t < 400; t++) {
-    while (!plateTex) await new Promise(r => setTimeout(r, 20));
+    while (!plateTex.length) await new Promise(r => setTimeout(r, 20));
     if (draw()) { gl.finish(); return canvas.toDataURL("image/png"); }
     await Promise.all([...pending.values()]);
   }

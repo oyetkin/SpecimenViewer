@@ -158,6 +158,17 @@ class Rig:
         self.per_turn = per_turn
         self.axis_x, self.tilt, self.elev = axis_x, tilt, elev       # world units, radians
         self.n_frames = n_frames
+        self.poses = None        # per picture (turntable angle, extra elevation); None = one even sweep
+
+    def pose(self, k):
+        return self.poses[k] if self.poses is not None else (k * self.step, 0.0)
+
+    def view_of(self, k):
+        return self.view(*self.pose(k))
+
+    def project_view(self, X, k, scale=1.0):
+        theta, d_elev = self.pose(k)
+        return self.project(X, theta, scale, d_elev)
 
     @property
     def D(self):
@@ -251,7 +262,7 @@ def carve(points, rig, sil, aperture, views, scale=1.0, min_frac=0.92, early_out
         alive = np.arange(len(points))
         out_cnt = np.zeros(len(points), np.int32)
         for k in np.random.default_rng(0).permutation(views):
-            u, v, _ = rig.project(points[alive], k * rig.step, scale)
+            u, v, _ = rig.project_view(points[alive], k, scale)
             ui, vi = np.floor(u).astype(np.int32), np.floor(v).astype(np.int32)
             ok = (ui >= 0) & (ui < W) & (vi >= 0) & (vi < H)
             uu, vv = np.clip(ui, 0, W - 1), np.clip(vi, 0, H - 1)
@@ -264,7 +275,7 @@ def carve(points, rig, sil, aperture, views, scale=1.0, min_frac=0.92, early_out
     inside = np.zeros(len(points), np.int32)
     judged = np.zeros(len(points), np.int32)
     for k in views:
-        u, v, _ = rig.project(points, k * rig.step, scale)
+        u, v, _ = rig.project_view(points, k, scale)
         ui, vi = np.floor(u).astype(np.int32), np.floor(v).astype(np.int32)
         ok = (ui >= 0) & (ui < W) & (vi >= 0) & (vi < H)
         uu, vv = np.clip(ui, 0, W - 1), np.clip(vi, 0, H - 1)
@@ -282,7 +293,7 @@ def coverage(points_in, rig, sil, aperture, views, scale=1.0, voxel_px=1.5):
     kern = np.ones((2 * k + 1, 2 * k + 1), np.uint8)
     ious = []
     for i in views:
-        u, v, _ = rig.project(points_in, i * rig.step, scale)
+        u, v, _ = rig.project_view(points_in, i, scale)
         ui, vi = np.floor(u).astype(np.int32), np.floor(v).astype(np.int32)
         ok = (ui >= 0) & (ui < W) & (vi >= 0) & (vi < H)
         m = np.zeros((H, W), np.uint8)
@@ -361,7 +372,7 @@ def _bilinear(img, x, y):
 
 
 def photo_carve(occ, axes, rig, frames_u8, alpha, scale=0.5, view_step=2, lag=4, max_diff=22.0,
-                max_bg=0.15, min_pairs=3, iters=40, log=print):
+                max_bg=0.15, min_pairs=3, iters=40, rings=(), log=print):
     """Space carving by photo-consistency (after Kutulakos and Seitz 2000) inside the visual hull.
 
     Repeatedly takes the surface voxels of the current volume, finds the views in which each is
@@ -369,16 +380,24 @@ def photo_carve(occ, axes, rig, frames_u8, alpha, scale=0.5, view_step=2, lag=4,
     views lag * view_step frames apart (about 11 degrees by default), or that land on backdrop in
     too many views. Comparing nearby views only, rather than all of them, keeps slow lighting
     changes over the turn from counting as inconsistency. This opens concavities the
-    silhouettes cannot see, like the cup of a flower."""
+    silhouettes cannot see, like the cup of a flower.
+
+    rings: further groups of picture numbers, each a sparser sweep at its own height (about 7
+    degrees apart), compared with the next picture of the same ring."""
     from scipy.ndimage import binary_erosion, minimum_filter
     N, H0, W0, _ = frames_u8.shape
     Hs, Ws = int(H0 * scale), int(W0 * scale)
     imgs = np.stack([cv2.resize(f, (Ws, Hs), interpolation=cv2.INTER_AREA) for f in frames_u8]).astype(np.float32)
     als = np.stack([cv2.resize(a.astype(np.float32), (Ws, Hs), interpolation=cv2.INTER_AREA) for a in alpha])
-    views = list(range(0, N, view_step))
+    sweep = list(range(0, N - sum(len(r) for r in rings), view_step))
+    views, slots, starts = list(sweep), [i % lag for i in range(len(sweep))], {0}
+    for r in rings:
+        starts.add(len(views))
+        views += list(r)
+        slots += [0] * len(r)
     occ = occ.copy()
     xs, ys, zs = axes
-    R = [rig.view(k * rig.step)[0] for k in views]
+    R = [rig.view_of(k)[0] for k in views]
     t = np.array([rig.axis_x, 0.0, rig.D])
     f = rig.f * scale
     vox = (xs[1] - xs[0]) * 1.5
@@ -394,6 +413,8 @@ def photo_carve(occ, axes, rig, frames_u8, alpha, scale=0.5, view_step=2, lag=4,
         bg = np.zeros(n, np.int32)
         seen = np.zeros(n, np.int32)
         for vi, k in enumerate(views):
+            if vi in starts:
+                ring_ok[:] = False
             pc = P @ R[vi].T + t
             u = f * pc[:, 0] / pc[:, 2] + Ws / 2
             v = f * pc[:, 1] / pc[:, 2] + Hs / 2
@@ -409,7 +430,7 @@ def photo_carve(occ, axes, rig, frames_u8, alpha, scale=0.5, view_step=2, lag=4,
             seen += vis
             bg += vis & (a < 0.2)
             c = _bilinear(imgs[k], u - 0.5, v - 0.5)
-            slot = vi % lag
+            slot = slots[vi]
             both = fg & ring_ok[slot]
             d2[both] += ((c[both] - ring[slot, both]) ** 2).mean(1)
             pairs += both
@@ -457,7 +478,7 @@ def bake_colors(v, f, occ, axes, rig, frames_u8, alpha, scale=0.5, view_step=1, 
     for k in range(0, N, view_step):
         img = cv2.resize(frames_u8[k], (Ws, Hs), interpolation=cv2.INTER_AREA).astype(np.float32)
         al = cv2.resize(alpha[k].astype(np.float32), (Ws, Hs), interpolation=cv2.INTER_AREA)
-        R, _ = rig.view(k * rig.step)
+        R, _ = rig.view_of(k)
         zb = np.full((Hs, Ws), np.inf, np.float32)
         for Q in (S, v):
             pc = Q @ R.T + t

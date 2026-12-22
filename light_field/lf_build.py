@@ -3,6 +3,10 @@
 
     python lf_build.py ../examples/360_scan_purple_flower -out runs/purple_flower --reverse
 
+With --rings, pictures of the same turntable from higher up are used as well (folder with
+Frame<elevation>_<frame>.png and the sweep's frame numbers). The rig is still calibrated from the
+sweep alone; the rings then carve the proxy from above and are looked up like any other picture.
+
 Writes, in the output folder:
     viewer.html      self-contained page: drag to turn, drag up/down to look from above or
                      below the capture height, wheel or pinch to zoom
@@ -27,6 +31,7 @@ import io
 import json
 import math
 import os
+import re
 import sys
 import time
 
@@ -60,6 +65,32 @@ def b64(data):
     return base64.b64encode(data).decode("ascii")
 
 
+def add_rings(args, rig, frames, alpha, files, plates):
+    """Append the pictures of the higher rings to the sweep. Each ring gets its own backdrop plate,
+    because a camera that looks down sees another part of the surroundings."""
+    number = {int(re.findall(r"\d+", os.path.basename(f))[-1]): k for k, f in enumerate(files)}
+    found = {}
+    for name in os.listdir(args.rings):
+        m = re.match(r"^Frame(\d+)_(\d+)\.(png|webp|jpe?g)$", name, re.I)
+        if m and int(m.group(1)) > 0 and int(m.group(2)) in number:
+            k = number[int(m.group(2))]
+            if k % args.ring_every == 0:
+                found.setdefault(int(m.group(1)), []).append((k, os.path.join(args.rings, name)))
+    poses = [(k * rig.step, 0.0) for k in range(len(frames))]
+    all_f, all_a, groups = [frames], [alpha], []
+    for elev in sorted(found):
+        items = sorted(found[elev])
+        f = np.stack([np.asarray(Image.open(p).convert("RGB")) for _, p in items])
+        ap, plate = G.background_plate(f)
+        groups.append(list(range(len(poses), len(poses) + len(items))))
+        poses += [(k * rig.step, math.radians(elev)) for k, _ in items]
+        all_f.append(f)
+        all_a.append(G.mattes(f, plate, ap))
+        plates.append((math.radians(elev), plate))
+        log(f"ring +{elev} deg: {len(items)} pictures")
+    return np.concatenate(all_f), np.concatenate(all_a), groups, plates, poses
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("folder", help="folder of Frame####.png from one turntable sweep")
@@ -77,6 +108,8 @@ def main():
     ap.add_argument("--max_diff", type=float, default=22.0, help="photo carving: colour disagreement allowed, 0..255")
     ap.add_argument("--dilate", type=int, default=3, help="grow mattes by this many pixels before carving")
     ap.add_argument("--quality", type=int, default=88, help="WebP quality of the embedded frames")
+    ap.add_argument("--rings", default=None, help="folder of Frame<elevation>_<frame>.* pictures from higher up")
+    ap.add_argument("--ring_every", type=int, default=5, help="use every Nth picture of each ring")
     ap.add_argument("--title", default=None)
     args = ap.parse_args()
 
@@ -109,17 +142,24 @@ def main():
         if args.elev is not None:
             rig.elev = math.radians(args.elev)
 
+    rings, plates = [], [(0.0, plate)]
+    n_sweep = N
+    if args.rings:
+        frames, alpha, rings, plates, rig.poses = add_rings(args, rig, frames, alpha, files, plates)
+        N = len(frames)
+        sil = alpha > 0.5
+
     # visual hull from slightly grown mattes: the proxy should enclose the specimen; the
     # photos' own mattes trim the excess when rendering
     k = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * args.dilate + 1,) * 2)
     sil_d = np.stack([cv2.dilate(s.astype(np.uint8), k) > 0 for s in sil])
     P, shape, axes = G.grid_points(rig, args.res)
-    keep = G.carve(P, rig, sil_d, aperture, range(N), early_out=True)
+    keep = G.carve(P, rig, sil_d, aperture, list(range(0, n_sweep, 2 if rings else 1)) + list(range(n_sweep, N)), early_out=True)
     occ = keep.reshape(shape)
     iou = G.coverage(P[keep], rig, sil, aperture, range(0, N, 8), voxel_px=2)
     log(f"visual hull: {keep.sum()} voxels of {len(P)}, silhouette IoU {iou:.3f}")
     if args.photo_iters:
-        occ = G.photo_carve(occ, axes, rig, frames, alpha, max_diff=args.max_diff, iters=args.photo_iters, log=log)
+        occ = G.photo_carve(occ, axes, rig, frames, alpha, max_diff=args.max_diff, iters=args.photo_iters, rings=rings, log=log)
         keep = occ.ravel()
         log(f"after photo-consistency carving: {keep.sum()} voxels")
     verts, faces = G.hull_mesh(occ, axes, args.faces)
@@ -131,7 +171,7 @@ def main():
     # debug overlay: red = matte only, green = hull only, yellow = both
     tiles = []
     for i in np.linspace(0, N - 1, 6).astype(int):
-        u, v, _ = rig.project(P[keep], i * rig.step)
+        u, v, _ = rig.project_view(P[keep], i)
         m = np.zeros((H, W), np.uint8)
         ok = (u >= 0) & (u < W) & (v >= 0) & (v < H)
         m[v[ok].astype(int), u[ok].astype(int)] = 1
@@ -159,11 +199,14 @@ def main():
         total += buf.tell()
         enc.append(b64(buf.getvalue()))
     log(f"frames encoded: {total / 1e6:.1f} MB")
-    buf = io.BytesIO()
-    Image.fromarray(plate).save(buf, "JPEG", quality=90)
+    def jpeg(img):
+        buf = io.BytesIO()
+        Image.fromarray(img).save(buf, "JPEG", quality=90)
+        return b64(buf.getvalue())
 
     data = dict(rig=rig.to_json(), title=args.title or os.path.basename(os.path.normpath(args.folder)),
-                plate=b64(buf.getvalue()), frames=enc,
+                plates=[dict(elev=e, img=jpeg(p)) for e, p in plates], frames=enc,
+                views=[list(map(float, rig.pose(k))) for k in range(N)],
                 verts=b64(verts.astype("<f4").tobytes()), faces=b64(faces.astype("<u4").tobytes()),
                 colors=b64(colors.astype(np.uint8).tobytes()))
     with open(os.path.join(HERE, "viewer_template.html"), encoding="utf-8") as fh:

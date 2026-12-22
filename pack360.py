@@ -54,6 +54,7 @@ import math
 import os
 import re
 import sys
+from concurrent.futures import ThreadPoolExecutor
 
 try:
     from PIL import Image
@@ -192,6 +193,16 @@ def single_axis_pngs(folder):
     return [found.get(i) for i in range(lo, hi + 1)]
 
 
+def frame_path(folder, name):
+    """A frame saved as Frame000_001.webp or .jpg instead of .png is used when the PNG is not there."""
+    path = os.path.join(folder, name)
+    if not os.path.isfile(path):
+        for ext in (".webp", ".jpg"):
+            if os.path.isfile(path[:-4] + ext):
+                return path[:-4] + ext
+    return path
+
+
 def find_preview(folder):
     """A native-size preview_WxH.* made by -rebuild wins (largest first), then preview.png/jpg.
     Other names (e.g. Xpreview.jpg) are ignored."""
@@ -220,7 +231,7 @@ def build_preview(folder, layout, tile_w, tile_h, single_files, preview_format):
     for v in range(layout.vframes):
         for h in range(layout.hframes):
             name = layout.png_name(h, v, single_files)
-            path = os.path.join(folder, name) if name else None
+            path = frame_path(folder, name) if name else None
             tile = None
             if path and os.path.isfile(path):
                 try:
@@ -262,6 +273,24 @@ def build_preview(folder, layout, tile_w, tile_h, single_files, preview_format):
     return sheet
 
 
+BIG_SCAN = 1 << 29      # pixels in a layer above which no preview sheet is made
+
+
+class FrameFile:
+    """A frame that is only read from disk while it is being encoded."""
+
+    def __init__(self, path, size):
+        self.path, self.size = path, size
+
+    def open(self):
+        with Image.open(self.path) as im:
+            im = im.convert("RGB")
+        return im if im.size == self.size else im.resize(self.size, Image.LANCZOS)
+
+    def save(self, out, fmt, **kw):
+        self.open().save(out, fmt, **kw)
+
+
 def load_layer(folder, inf, args):
     """Returns (layout, sheet, tile_w, tile_h) for one layer folder."""
     single_files = None if inf else single_axis_pngs(folder)
@@ -294,7 +323,7 @@ def load_layer(folder, inf, args):
 
     if inf:
         layout = Layout(inf, wrap=args.wrap)
-        probe = os.path.join(folder, layout.png_name(layout.hframes // 2, layout.vframes // 2))
+        probe = frame_path(folder, layout.png_name(layout.hframes // 2, layout.vframes // 2))
     else:
         if not single_files:
             sys.exit(f"pack360: {folder} has no preview image and no Frame####.png files")
@@ -306,6 +335,14 @@ def load_layer(folder, inf, args):
             probe = os.path.join(folder, cands[0]) if cands else probe
         with Image.open(probe) as im:
             tile_w, tile_h = im.size
+    if inf and layout.count * tile_w * tile_h > BIG_SCAN:
+        paths = [frame_path(folder, layout.png_name(h, v)) for v in range(layout.vframes) for h in range(layout.hframes)]
+        gone = [os.path.basename(p) for p in paths if not os.path.isfile(p)]
+        if gone:
+            sys.exit(f"pack360: {folder}: {len(gone)} frame(s) missing, e.g. {', '.join(gone[:5])}")
+        log(f"{folder}: {layout.hframes}x{layout.vframes} frames of {tile_w}x{tile_h} is too large for one preview "
+            "image; reading the frames one by one")
+        return layout, [FrameFile(p, (tile_w, tile_h)) for p in paths], tile_w, tile_h
     log(f"{folder}: building preview from PNGs ({layout.hframes}x{layout.vframes} tiles of {tile_w}x{tile_h})")
     sheet = build_preview(folder, layout, tile_w, tile_h, single_files, args.preview_format)
     return layout, sheet, tile_w, tile_h
@@ -383,15 +420,16 @@ def detect_turn(frames):
 # ---------------------------------------------------------------- encoders
 
 def encode_images(frames, fmt, quality):
-    out = []
-    for t in frames:
+    def encode(t):
         b = io.BytesIO()
         if fmt == "jpg":
             t.save(b, "JPEG", quality=quality, subsampling=0 if quality >= 95 else 2)
         else:
             t.save(b, "WEBP", quality=quality, method=6)
-        out.append(base64.b64encode(b.getvalue()).decode("ascii"))
-    return {"images": out}
+        return base64.b64encode(b.getvalue()).decode("ascii")
+
+    with ThreadPoolExecutor() as pool:        # Pillow releases the GIL while encoding
+        return {"images": list(pool.map(encode, frames))}
 
 
 def h264_codec_string(data):
@@ -426,6 +464,8 @@ def encode_h264(frames, tw, th, crf, gop):
             keys.append(1 if p.is_keyframe else 0)
 
     for t in frames:
+        if isinstance(t, FrameFile):
+            t = t.open()
         if (ew, eh) != (tw, th):
             pad = Image.new("RGB", (ew, eh))
             pad.paste(t, (0, 0))
@@ -470,7 +510,12 @@ def parse_args(argv):
     ap.add_argument("-frames", type=int, default=0,
                     help="single-axis scans with only a preview image: number of frames in it")
     ap.add_argument("-frames360", type=float, default=0,
-                    help="single-axis scans: frames per full turn, skipping angle detection")
+                    help="frames per full turn, skipping angle detection. With a scan.inf: its horizontal "
+                         "numbers are frame numbers, this many to a turn")
+    ap.add_argument("-ring_elev", type=float, default=None, metavar="DEG",
+                    help="the rows are rings around a turntable: camera elevation in degrees at vertical angle 0. "
+                         "VR then keeps true depth and an upright picture on the high rings, and moving the "
+                         "head up or down changes ring")
     ap.add_argument("-noautoangle", action="store_true", help="single-axis scans: don't detect the angles; "
                                                                "assume the frames span exactly 360 degrees")
     ap.add_argument("-stereo_deg", type=float, default=4.0,
@@ -536,7 +581,7 @@ def main(argv=None):
             sys.exit(f"pack360: {folder} is {key[0]}x{key[1]} frames of {key[2]}x{key[3]}, "
                      f"but the first layer is {ref[0][0]}x{ref[0][1]} of {ref[0][2]}x{ref[0][3]}. "
                      "All layers must match.")
-        loaded.append((folder, list(tiles(sheet, layout, tw, th))))
+        loaded.append((folder, sheet if isinstance(sheet, list) else list(tiles(sheet, layout, tw, th))))
         del sheet
 
     (hf, vf, tw, th), layout = ref
@@ -563,6 +608,9 @@ def main(argv=None):
                 f"{360 / n:.3f} deg/frame without wrap-around (use -frames360 or -wrap to override)")
         hf = layout.hframes
         loaded = [(fo, fr[:hf]) for fo, fr in loaded]
+    elif args.frames360:  # rings: the horizontal numbers in scan.inf are frame numbers, not degrees
+        layout.set_turn(args.frames360, hf, True if args.wrap is None else args.wrap)
+        log(f"angles: {360 / args.frames360:.3f} deg/frame (from -frames360)")
 
     layers_out = []
     for i, (folder, frames) in enumerate(loaded):
@@ -581,7 +629,7 @@ def main(argv=None):
     manifest = {
         "title": title, "codec": args.codec, "mime": {"jpg": "image/jpeg", "webp": "image/webp"}.get(args.codec),
         "hframes": hf, "vframes": vf, "width": tw, "height": th, "wrap": layout.wrap,
-        "reverse": args.reverse, "reverseV": args.reverse_v, "stereoDeg": args.stereo_deg, "links": _parse_links(args.links, args.out), "swapEyes": not args.noswap, "headFrames": max(0, args.head_frames), "headReverse": not args.head_forward,
+        "reverse": args.reverse, "reverseV": args.reverse_v, "stereoDeg": args.stereo_deg, "links": _parse_links(args.links, args.out), "swapEyes": not args.noswap, "headFrames": max(0, args.head_frames), "headReverse": not args.head_forward, "ringElev": args.ring_elev, "ringRoll": 1 if args.flip_order else -1,
         "hAngles": layout.h_angles, "vAngles": layout.v_angles, "layers": layers_out,
     }
     payload = json.dumps(manifest, separators=(",", ":")).replace("</", "<\\/")
@@ -860,16 +908,38 @@ function viewH() {                       // dragged angle plus the head-tracking
   const h = state.h + (xr ? xr.headOff : 0);
   return S.wrap ? ((h % H) + H) % H : Math.max(0, Math.min(H - 1, h));
 }
+function viewV() {                       // dragged ring plus the head-tracking offset
+  return Math.max(0, Math.min(V - 1, state.v + (xr ? xr.headOffV : 0)));
+}
+// Rings (-ring_elev): seen from high up, turning the table mostly spins the picture in its own plane.
+// So the eyes sit further apart along the ring (1/cos of the elevation, at most 24 degrees), and each
+// picture is rolled back upright; what is left between the two is the true sideways parallax.
+const RINGS = V > 1 && S.ringElev !== null && S.ringElev !== undefined;
+const MAX_RING_DEG = 24;
+function ringElev() { return (S.ringElev + S.vAngles[viewV()]) * Math.PI / 180; }
+function ringWiden() { return RINGS ? 1 / Math.max(0.05, Math.cos(ringElev())) : 1; }
+function stereoFrames() {
+  if (!RINGS) return stereo;
+  const most = Math.max(Math.abs(stereo), Math.floor(MAX_RING_DEG / STEP_DEG));
+  return Math.sign(stereo) * Math.min(most, Math.round(Math.abs(stereo) * ringWiden()));
+}
 function eyeFrames() {
   // left eye at h, right eye `stereo` frames along the sweep (Swap eyes flips them)
+  const st = stereoFrames();
   let l = viewH(), r;
-  if (S.wrap) r = ((l + stereo) % H + H) % H;
+  if (S.wrap) r = ((l + st) % H + H) % H;
   else {
-    l = Math.max(Math.max(0, -stereo), Math.min(l, H - 1 - Math.max(0, stereo)));
+    l = Math.max(Math.max(0, -st), Math.min(l, H - 1 - Math.max(0, st)));
     l = Math.max(0, Math.min(H - 1, l));
-    r = Math.max(0, Math.min(H - 1, l + stereo));
+    r = Math.max(0, Math.min(H - 1, l + st));
   }
   return xr && xr.swap ? [r, l] : [l, r];
+}
+function eyeRoll(idx) {                  // radians that bring frame idx level with the middle view
+  if (!RINGS) return 0;
+  let d = idx - state.h - stereoFrames() / 2;
+  if (S.wrap) d -= H * Math.round(d / H);
+  return S.ringRoll * d * STEP_DEG * Math.PI / 180 * Math.sin(ringElev());
 }
 
 // panel buttons (4 x 2), usable by poking with a fingertip, pinch-pointing, or controller trigger
@@ -913,7 +983,10 @@ function vrInit(session) {
   const vs = `attribute vec3 p; attribute vec2 t; uniform mat4 P, V; varying vec2 uv;
               void main(){ uv=t; gl_Position=P*V*vec4(p,1.0); }`;
   const fs = `precision mediump float; varying vec2 uv; uniform sampler2D tex;
-              void main(){ gl_FragColor=texture2D(tex,uv); }`;
+              uniform vec2 roll; uniform float aspect;   // (cos, sin) turn of the picture about its centre
+              void main(){ vec2 d=(uv-0.5)*vec2(aspect,1.0);
+                d=vec2(roll.x*d.x-roll.y*d.y, roll.y*d.x+roll.x*d.y);
+                gl_FragColor=texture2D(tex,d/vec2(aspect,1.0)+0.5); }`;
   const sh = (type, src) => { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
     if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s)); return s; };
   const prog = gl.createProgram();
@@ -930,7 +1003,8 @@ function vrInit(session) {
   const panel = document.createElement("canvas"); panel.width = 1024; panel.height = 548;
   xr = {
     session, gl, prog, swap: S.swapEyes !== false, spin: false, layout: null, scale: 1, drags: new Map(), moves: new Map(), pinch2: null, settle: 0,
-    headMode: S.headFrames > 0 ? (S.headReverse === false ? 1 : 2) : 0, headOff: 0,
+    headMode: S.headFrames > 0 ? (S.headReverse === false ? 1 : 2) : 0, headOff: 0, headOffV: 0,
+    roll: [0, 0],
     tex: [tex(), tex()], shownIdx: [-1, -1], want: [-1, -1],
     labelTex: tex(), labelCanvas: label, labelText: "",
     panelTex: tex(), panelCanvas: panel, panelKey: "", hover: -1,
@@ -940,7 +1014,8 @@ function vrInit(session) {
     refSpace: null, stickAcc: [0, 0], spinAcc: 0, buttons: new Map(), hands: new Map(), lastPress: 0,
     loc: { p: gl.getAttribLocation(prog, "p"), t: gl.getAttribLocation(prog, "t"),
            P: gl.getUniformLocation(prog, "P"), V: gl.getUniformLocation(prog, "V"),
-           tex: gl.getUniformLocation(prog, "tex") }
+           tex: gl.getUniformLocation(prog, "tex"), roll: gl.getUniformLocation(prog, "roll"),
+           aspect: gl.getUniformLocation(prog, "aspect") }
   };
   session.updateRenderState({ baseLayer: new XRWebGLLayer(session, gl) });
   return gl;
@@ -1032,20 +1107,21 @@ function vrPhotoGeometry() {             // photo 0.8 m tall at size 1, label ju
 }
 
 function vrUpload(eye, idx) {          // fetch the decoded frame and put it on that eye's texture
-  if (xr.want[eye] === idx) return;
-  xr.want[eye] = idx;
-  sources[state.layer].get(state.v * H + idx).then(b => {
-    if (!xr || !b || xr.want[eye] !== idx) return;
+  const k = viewV() * H + idx, roll = eyeRoll(idx);
+  if (xr.want[eye] === k) return;
+  xr.want[eye] = k;
+  sources[state.layer].get(k).then(b => {
+    if (!xr || !b || xr.want[eye] !== k) return;
     const gl = xr.gl;
     gl.bindTexture(gl.TEXTURE_2D, xr.tex[eye]);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, b);
-    xr.shownIdx[eye] = idx;
+    xr.shownIdx[eye] = k; xr.roll[eye] = roll;
   });
 }
 
 function vrTextures() {
   const t = `${S.layers[state.layer].name}   ${(+S.hAngles[viewH()]).toFixed(1)}°` +
-            (V > 1 ? `   v ${S.vAngles[state.v]}°` : "") + `   depth ${Math.abs(stereo) * STEP_DEG | 0}°   ✥ grab to move`;
+            (V > 1 ? `   v ${S.vAngles[viewV()]}°` : "") + `   depth ${Math.abs(stereo) * STEP_DEG | 0}°   ✥ grab to move`;
   const gl = xr.gl;
   if (t !== xr.labelText) {
     xr.labelText = t;
@@ -1264,8 +1340,12 @@ function vrFrame(t, frame) {
     const L = xr.layout, d = V3.sub(V3.of(pose.transform.position), L.photoC);
     const ang = Math.atan2(V3.dot(d, L.r), Math.max(0.2, -V3.dot(d, L.f))) * 180 / Math.PI;
     const lim = Math.floor(S.headFrames / 2);
-    xr.headOff = Math.max(-lim, Math.min(lim, Math.round(ang / STEP_DEG) * HS * (xr.headMode === 2 ? -1 : 1)));
-  } else xr.headOff = 0;
+    if (RINGS) {                           // head up = higher ring
+      const rise = Math.atan2(V3.dot(d, L.up), Math.max(0.2, -V3.dot(d, L.f))) * 180 / Math.PI;
+      xr.headOffV = Math.round(rise / Math.abs(S.vAngles[1] - S.vAngles[0]));
+    }
+    xr.headOff = Math.max(-lim, Math.min(lim, Math.round(ang / STEP_DEG * ringWiden()) * HS * (xr.headMode === 2 ? -1 : 1)));
+  } else xr.headOff = xr.headOffV = 0;
   const [l, r] = eyeFrames();
   vrUpload(0, l); vrUpload(1, r);
   vrTextures();
@@ -1273,7 +1353,7 @@ function vrFrame(t, frame) {
   gl.bindFramebuffer(gl.FRAMEBUFFER, layer.framebuffer);
   gl.enable(gl.DEPTH_TEST);
   gl.clearColor(0.09, 0.09, 0.1, 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-  gl.useProgram(xr.prog); gl.uniform1i(Lc.tex, 0); gl.activeTexture(gl.TEXTURE0);
+  gl.useProgram(xr.prog); gl.uniform1i(Lc.tex, 0); gl.uniform1f(Lc.aspect, S.width / S.height); gl.activeTexture(gl.TEXTURE0);
   const bind = buf => {
     gl.bindBuffer(gl.ARRAY_BUFFER, buf);
     gl.enableVertexAttribArray(Lc.p); gl.vertexAttribPointer(Lc.p, 3, gl.FLOAT, false, 20, 0);
@@ -1294,7 +1374,9 @@ function vrFrame(t, frame) {
     gl.uniformMatrix4fv(Lc.P, false, view.projectionMatrix);
     gl.uniformMatrix4fv(Lc.V, false, view.transform.inverse.matrix);
     const eye = view.eye === "right" ? 1 : view.eye === "left" ? 0 : Math.min(i, 1);
+    gl.uniform2f(Lc.roll, Math.cos(xr.roll[eye]), Math.sin(xr.roll[eye]));
     draw(Ly.photo, xr.tex[eye]);
+    gl.uniform2f(Lc.roll, 1, 0);
     draw(Ly.label, xr.labelTex);
     draw(Ly.panel, xr.panelTex);
     draw(Ly.handle, xr.handleTex);
