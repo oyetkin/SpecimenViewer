@@ -8,6 +8,11 @@ the scan's camera, light, backdrop and eyepiece rebuilt around it.
 renders at the spacing of the [SEVA wide-angle set](../synthetic_views/README.md) (7° around, 5° up).
 Scene file: [`purple_flower.blend`](purple_flower.blend) (textures packed, millimetres).
 
+**[Open it in the specimen viewer, with VR](https://oyetkin.github.io/SpecimenViewer/examples/360_render_purple_flower_rings/)**:
+every step of the scan (1.4°) on 19 rings from the capture height to 90° higher,
+[4,864 renders](../examples/360_render_purple_flower_rings/). The same renders were also put through the
+[Gaussian splat and light field pipelines](../experiments/from_blender_renders/).
+
 ![Scan frames above, Blender renders below](images/scan_vs_blender.jpg)
 
 *Top: photographs, 60° apart. Bottom: the Blender scene from the same camera at the same angles.*
@@ -49,6 +54,15 @@ What is measured and what is not:
 Compared with the SEVA images of the seedling, nothing changes shape between views here, because it is
 one solid object: views from above are extrapolated only in what the camera could not see.
 
+### Wireframe and point cloud
+
+![Wireframe](images/wireframe.png)
+
+![Colour point cloud](images/point_cloud.png)
+
+*Made by `render_model_views.py`: 76,324 vertices and 74,817 faces; 104,990 surface points in
+[`point_cloud.ply`](point_cloud.ply), coloured by the paint without the lamps.*
+
 ## How it was made
 
 1. **Landmarks.** Petal tips, sepal tips, anthers and stem were read by eye off twelve frames, 30° apart.
@@ -56,22 +70,26 @@ one solid object: views from above are extrapolated only in what the camera coul
 2. **Surfaces** (`fit_surfaces.py`). Each part starts as a smooth B-spline patch through its landmarks.
    The patch is covered in flat Gaussians and drawn with the rasterizer from
    [`gaussian_splatting/`](../gaussian_splatting/), so the difference to the photo pushes the patch into shape.
-   Paint and light are separated: the lamp stays put while the flower turns. Result: 28.9 dB on frames
+   Paint and light are separated: the lamp stays put while the flower turns. Result: 28.7 dB on frames
    left out of the fit (free-form splats reach 32.1 dB, the SDF mesh 30.7 dB, but neither gives separate parts).
 3. **Texture** (`bake_textures.py`). Veins are copied from the sharpest square-on frame of each spot.
+   The outer edge of each petal borrows its paint from further in.
 4. **Scene** (`build_scene.py`). Meshes with a separate outer and inner texture, light passing through the
    petals, depth of field, the backdrop as a curved sheet, and the turntable as an animated empty.
 5. **Light** (`calibrate_lights.py`). The scene is rendered once per lamp and the lamp strengths are solved
    against the photos. The answer is one lamp at the front left. The remaining error on the specimen is
-   0.11 (0 to 1 brightness scale); over whole frames the finished renders score 24.6 dB against the photos.
-6. **Renders** (`render_grid.py`). Cycles on a 4-core CPU, about 65 minutes for all 988 pictures. No paid GPU was used.
+   0.11 (0 to 1 brightness scale); over whole frames the finished renders score 24.4 dB against the photos.
+6. **Renders** (`render_rings.py`). Cycles on a 4-core CPU, about two hours for all 4,864 pictures; the
+   988 pictures of the viewer above are every 5th column. No paid GPU was used.
 
 ```bash
 pip install bpy torch numpy scipy pillow opencv-python-headless trimesh ninja   # Python 3.13, g++ for the rasterizer
-python fit_surfaces.py --stages 4:400:28,2:1800:56,1:900:104    # 15 min
+python fit_surfaces.py --stages 4:400:28,2:1800:56,1:900:104    # 15 min; --init continues from an earlier fit
 python bake_textures.py && python calibrate_lights.py           # 2 min
 python build_scene.py                                           # writes purple_flower.blend
-python render_grid.py --worker 0/2 --threads 2 & python render_grid.py --worker 1/2 --threads 2
+python render_rings.py --out rings --worker 0/2 --threads 2 & python render_rings.py --out rings --worker 1/2 --threads 2
+python render_grid.py --from_rings rings                        # wide/, for wide.html
+python render_model_views.py                                    # wireframe and point cloud
 ```
 
 The SEVA set covers half a turn (27 angles). These renders keep its spacing but cover the whole turn
@@ -91,6 +109,17 @@ creased putty by distance in plan raised a false ridge at its steep edge; it is 
 
 ![Light and putty failures](images/failure_light_and_putty.jpg)
 
+**Thick-looking petals.** The petals are sheets with no thickness, but the first version looked thick, with
+a pale border like a cut edge. The fitted outline ran a little past the real petal, and the fit hid the surplus by
+painting it the grey of the backdrop. That matched the photos and showed up from every other direction. So the
+thickness was not needed to match the scan. Now the outer 12% of each petal has to use the paint from further in, so a
+surplus edge costs error and the outline shrinks to the real one; the same rule applies when the veins are
+baked, where some grey had crept back in on the inside of one petal.
+
+![Before and after the rim fix](images/failure_petal_rim.jpg)
+
+*Top: first version. Bottom: now. Same cameras.*
+
 **Still not right:**
 
 - The petals are thinner-looking and crisper than the photos, and some sepal curls are flattened: the narrow
@@ -98,13 +127,16 @@ creased putty by distance in plan raised a false ridge at its steep edge; it is 
 - The first petal shows its pale outer side at 300°, where the photo shows blue.
 - The leaf scrap stuck to the putty is only paint, not a shape, and the blurred dark spot that drifts through
   the right of some scan frames is left out.
-- Petals cross slightly at their bases, and one petal keeps a greyish rim, both visible from above.
+- Petals cross slightly at their bases, visible from above.
 
 ## Files
 
 | File | |
 |---|---|
 | `purple_flower.blend` | The scene |
-| `wide.html`, `wide/` | Viewer and its 988 renders |
+| `render_rings.py`, `render_grid.py`, `render_model_views.py` | All scan steps on 19 rings; the subset for `wide/`; wireframe and point cloud |
+| `rings_for_splats.py` | Lays the rings out for the splat trainer |
+| `wide.html`, `wide/` | Image grid viewer and its 988 renders |
+| `point_cloud.ply` | The colour point cloud |
 | `fit/purple_flower.npz`, `fit/textures.npz`, `fit/lights.json` | Fitted surfaces, textures, lamp and paint values |
 | `surfaces.py` | Surface patches shared by the scripts |

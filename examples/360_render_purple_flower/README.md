@@ -10,4 +10,4 @@ are in [`360_render_purple_flower_rings`](../360_render_purple_flower_rings/).
 
 *Top: photographs. Bottom: renders with the same file names (256, 213, 170, 127, 83, 40).*
 
-Against the photographs the renders score 24.5 dB over whole pictures (every 5th step).
+Against the photographs the renders score 24.4 dB over whole pictures (every 5th step).

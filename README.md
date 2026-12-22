@@ -25,7 +25,13 @@ python pack360.py examples/360_scan_purple_flower -out purple_flower.html
 
 # 2018 two-layer, two-axis scan (scan.inf + preview.jpg per layer)
 python pack360.py examples/2018_heart/katman1B examples/2018_heart/katman2B -out heart.html
+
+# rings around a turntable, 0 to 90 degrees up (renders of a Blender model): frame numbers instead of
+# degrees in scan.inf, so give the frames per turn, and the camera elevation of the lowest ring for VR
+python pack360.py examples/360_render_purple_flower_rings -frames360 259.137 -ring_elev -6.6 -quality 82 -out rings.html
 ```
+
+With `-ring_elev` VR keeps real depth and an upright picture on the high rings, and moving your head up or down changes ring. Frames may also be `.webp` or `.jpg`.
 
 ## VR
 
