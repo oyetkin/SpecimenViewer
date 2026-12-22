@@ -25,6 +25,8 @@
   <a href="?scan=seedling" data-scan="seedling">seedling</a>
   <a href="?scan=seedling_seva" data-scan="seedling_seva">seedling + SEVA +20/+40°</a>
   <a href="?scan=seedling_seva_all" data-scan="seedling_seva_all">seedling + all SEVA</a>
+  <a href="?scan=seedling_unlit" data-scan="seedling_unlit">seedling, light removed</a>
+  <a href="relight.html">seedling, movable lamp</a>
   <span id="info"></span>
 </div>
 <div id="msg">loading splats…</div>
@@ -39,6 +41,7 @@ const scans = {
   purple_flower_seva_all: { file: "purple_flower_seva_all.ply", centre: [-0.02, 0.28, 0.05] },
   led:           { file: "led.ply",           centre: [0.0, 0.07, 0.08] },
   seedling:      { file: "seedling.ply",      centre: [-0.12, 0.12, 0.0], spin: 70 },
+  seedling_unlit: { file: "seedling_unlit.ply", centre: [-0.12, 0.12, 0.0], spin: 70 },
   seedling_seva:     { file: "seedling_seva.ply",     centre: [-0.12, 0.12, 0.0], spin: 70 },
   seedling_seva_all: { file: "seedling_seva_all.ply", centre: [-0.12, 0.12, 0.0], spin: 70 },
 };
@@ -47,7 +50,7 @@ const scan = scans[name] || scans.purple_flower;
 for (const a of document.querySelectorAll("#ui a")) a.classList.toggle("on", a.dataset.scan === name);
 fetch(name + ".json").then(r => r.json()).then(m => {
   document.getElementById("info").textContent =
-    `${m.gaussians.toLocaleString()} splats · held-out PSNR ${m.test_psnr.toFixed(1)} dB` +
+    `${m.gaussians.toLocaleString()} splats` + (m.test_psnr ? ` · held-out PSNR ${m.test_psnr.toFixed(1)} dB` : "") + (m.note ? ` · ${m.note}` : "") +
     (m.extra_count ? ` · trained with ${m.extra_count} SEVA views` : "");
 }).catch(() => {});
 

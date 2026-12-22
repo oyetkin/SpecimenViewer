@@ -219,13 +219,14 @@ def dilate_silhouettes(sil, px):
 
 
 @torch.no_grad()
-def carve(points, rig, sil, aperture, views=None, min_frac=0.9):
+def carve(points, rig, sil, aperture, views=None, min_frac=0.9, min_judged=0.0):
     """Visual-hull test: keep points that project inside the (dilated) silhouette in at least
     min_frac of the views that can judge them (inside the frame and the aperture). The
     backdrop never rotates, so without this the optimiser happily paints it with a shell of
-    splats that looks right from every angle."""
+    splats that looks right from every angle. min_judged drops points that fewer than that
+    fraction of the views can judge."""
     N, H, W = sil.shape
-    views = range(N) if views is None else views
+    views = list(range(N) if views is None else views)
     sil_t = torch.from_numpy(sil)
     ap_t = torch.from_numpy(aperture)
     inside = torch.zeros(points.shape[0])
@@ -240,4 +241,4 @@ def carve(points, rig, sil, aperture, views=None, min_frac=0.9):
         ok &= ap_t[vv, uu]
         judged += ok.float()
         inside += (ok & sil_t[k, vv, uu]).float()
-    return (inside >= min_frac * judged) & (judged > 0)
+    return (inside >= min_frac * judged) & (judged > min_judged * len(views))
