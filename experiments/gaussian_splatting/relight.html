@@ -1,0 +1,253 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Relightable seedling splat</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #17191b; color: #ddd; font: 14px system-ui, sans-serif; overflow: hidden; }
+  canvas { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; cursor: grab; }
+  #ui { position: absolute; top: 10px; left: 10px; background: rgba(0,0,0,.55); padding: 10px 12px; border-radius: 6px; width: 230px; }
+  #ui fieldset { border: 0; padding: 0; margin: 0 0 6px; }
+  #ui label { display: block; margin: 4px 0; }
+  #ui input[type=range] { width: 100%; margin: 2px 0 4px; }
+  #lamp[hidden] { display: none; }
+  #msg { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; pointer-events: none; }
+  small { color: #aaa; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="ui">
+  <fieldset id="modes">
+    <label><input type="radio" name="mode" value="unlit"> Light removed</label>
+    <label><input type="radio" name="mode" value="scan"> Estimated microscope light</label>
+    <label><input type="radio" name="mode" value="lamp" checked> My lamp</label>
+  </fieldset>
+  <div id="lamp">
+    <label>Lamp around <input type="range" id="az" min="-180" max="180" value="-60"></label>
+    <label>Lamp height <input type="range" id="el" min="-60" max="90" value="30"></label>
+    <label>Brightness <input type="range" id="power" min="0" max="8" step="0.1" value="3"></label>
+    <label>Fill light <input type="range" id="fill" min="0" max="1" step="0.01" value="0.12"></label>
+    <label><input type="color" id="colour" value="#ffffff"> Lamp colour</label>
+    <label><input type="checkbox" id="attach"> Lamp turns with the specimen</label>
+  </div>
+  <small>Drag to turn, Shift+drag to move the lamp, wheel or pinch to zoom.</small>
+</div>
+<div id="msg">loading…</div>
+<script type="module">
+// Splats with albedo, normal, gloss, translucency and a visibility table, written by
+// relighting/render_relight.py. Shading is the same sum over light directions as
+// relight_core.shade(); it runs here on the CPU whenever the light or the view changes.
+const $ = id => document.getElementById(id);
+const file = (new URLSearchParams(location.search).get("scan") || "seedling_relight").replace(/[^\w-]/g, "") + ".bin";
+const buf = await fetch(file).then(r => { if (!r.ok) throw r.status; return r.arrayBuffer(); })
+  .catch(e => { $("msg").textContent = "could not load " + file; throw e; });
+const hlen = new DataView(buf).getUint32(0, true);
+const H = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 4, hlen)));
+const A = {};
+let off = 4 + hlen;
+for (const [name, type, size] of H.arrays) {
+  A[name] = type === "uint8" ? new Uint8Array(buf, off, size) : new Float32Array(buf, off, size);
+  off += A[name].byteLength;
+}
+const { n, m } = H, dirs = H.dirs;
+const toLin = Float32Array.from({ length: 256 }, (_, i) => { const x = i / 255; return x <= .04045 ? x / 12.92 : ((x + .055) / 1.055) ** 2.4; });
+const toS = x => x <= .0031308 ? 12.92 * x : 1.055 * x ** (1 / 2.4) - .055;
+const sLut = Uint8Array.from({ length: 4097 }, (_, i) => Math.min(255, toS(i / 4096) * 255 + .5));
+const enc = x => sLut[x <= 0 ? 0 : x >= 1 ? 4096 : (x * 4096 + .5) | 0];
+
+// ---- view: X_cam = Rz(tilt) Rx(elev) Ry(spin) X + (0, 0, dist), image y down, as in turntable.py
+const view = { spin: 80, elev: 8, zoom: .85, px: 0, py: 0 };
+const rad = Math.PI / 180;
+const mul = (a, b) => [0, 1, 2].flatMap(i => [0, 1, 2].map(j => a[3 * i] * b[j] + a[3 * i + 1] * b[3 + j] + a[3 * i + 2] * b[6 + j]));
+const Rx = a => [1, 0, 0, 0, Math.cos(a), -Math.sin(a), 0, Math.sin(a), Math.cos(a)];
+const Ry = a => [Math.cos(a), 0, Math.sin(a), 0, 1, 0, -Math.sin(a), 0, Math.cos(a)];
+const Rz = a => [Math.cos(a), -Math.sin(a), 0, Math.sin(a), Math.cos(a), 0, 0, 0, 1];
+const camera = () => mul(Rx(H.elev + view.elev * rad), Ry(view.spin * rad));
+const centre = () => { const R = camera(), t = H.dist; return [-R[6] * t, -R[7] * t, -R[8] * t]; };
+
+// ---- light arriving along each object-frame direction
+const mode = () => document.querySelector("input[name=mode]:checked").value;
+function lightTable() {
+  const L = new Float32Array(3 * m);
+  if (mode() === "scan") {                       // fixed to the rig: turns against the specimen
+    const W = mul(Rz(H.tilt), mul(Rx(H.elev), Ry(view.spin * rad)));
+    for (let j = 0; j < m; j++) {
+      const x = dirs[3 * j], y = dirs[3 * j + 1], z = dirs[3 * j + 2];
+      const a = W[0] * x + W[1] * y + W[2] * z, b = W[3] * x + W[4] * y + W[5] * z, c = W[6] * x + W[7] * y + W[8] * z;
+      let s = 0;
+      for (let i = 0; i < m; i++) {
+        const k = Math.exp(40 * (a * dirs[3 * i] + b * dirs[3 * i + 1] + c * dirs[3 * i + 2] - 1));
+        s += k;
+        for (let q = 0; q < 3; q++) L[3 * j + q] += k * H.light[3 * i + q];
+      }
+      for (let q = 0; q < 3; q++) L[3 * j + q] /= s;
+    }
+    return L;
+  }
+  const az = +$("az").value * rad, el = +$("el").value * rad;
+  const d = [Math.sin(az) * Math.cos(el), -Math.sin(el), -Math.cos(az) * Math.cos(el)];
+  const spin = $("attach").checked ? attachedSpin : view.spin, W = Ry(spin * rad);
+  const col = [1, 3, 5].map(i => toLin[parseInt($("colour").value.slice(i, i + 2), 16)]);
+  const w = new Float32Array(m);
+  let sum = 0;
+  for (let j = 0; j < m; j++) {
+    const x = dirs[3 * j], y = dirs[3 * j + 1], z = dirs[3 * j + 2];
+    w[j] = Math.exp(30 * ((W[0] * x + W[1] * y + W[2] * z) * d[0] + (W[3] * x + W[4] * y + W[5] * z) * d[1]
+                          + (W[6] * x + W[7] * y + W[8] * z) * d[2] - 1));
+    sum += w[j];
+  }
+  for (let j = 0; j < m; j++) for (let q = 0; q < 3; q++)
+    L[3 * j + q] = w[j] / sum * m / 4 * +$("power").value * col[q] + +$("fill").value;
+  return L;
+}
+let attachedSpin = view.spin;
+
+const colour = new Uint8Array(4 * n);
+for (let i = 0; i < n; i++) colour[4 * i + 3] = A.opacity[i];
+function shade() {
+  if (mode() === "unlit") {
+    for (let i = 0; i < n; i++) for (let q = 0; q < 3; q++) colour[4 * i + q] = A.albedo[3 * i + q];
+    return;
+  }
+  const L = lightTable(), C = centre(), g = H.gloss, m4 = 4 / m, sk = (g + 8) / 8 * m4;
+  for (let i = 0; i < n; i++) {
+    let nx = A.normal[3 * i], ny = A.normal[3 * i + 1], nz = A.normal[3 * i + 2];
+    let vx = C[0] - A.pos[3 * i], vy = C[1] - A.pos[3 * i + 1], vz = C[2] - A.pos[3 * i + 2];
+    const l = 1 / Math.hypot(vx, vy, vz); vx *= l; vy *= l; vz *= l;
+    let nv = nx * vx + ny * vy + nz * vz;
+    if (nv < -.25) { nx = -nx; ny = -ny; nz = -nz; nv = -nv; }
+    const t = A.trans[i] / 255;
+    let dr = 0, dg = 0, db = 0, sr = 0, sg = 0, sb = 0;
+    for (let j = 0, o = i * m; j < m; j++) {
+      const vis = A.vis[o + j];
+      if (!vis) continue;
+      const x = dirs[3 * j], y = dirs[3 * j + 1], z = dirs[3 * j + 2];
+      const nl = nx * x + ny * y + nz * z, r = L[3 * j], gg = L[3 * j + 1], b = L[3 * j + 2];
+      if (nl > 0) {
+        const f = nl * vis;
+        dr += f * r; dg += f * gg; db += f * b;
+        const nh = (nl + nv) / Math.sqrt(Math.max(2 + 2 * (vx * x + vy * y + vz * z), 1e-3));
+        if (nh > .8) { const e = f * Math.exp(g * (Math.min(nh, 1) - 1)); sr += e * r; sg += e * gg; sb += e * b; }
+      } else { const f = -nl * vis * t; dr += f * r; dg += f * gg; db += f * b; }
+    }
+    const k = m4 / 255, s = A.spec[i] / 255 * sk / 255;
+    colour[4 * i] = enc(toLin[A.albedo[3 * i]] * dr * k + s * sr);
+    colour[4 * i + 1] = enc(toLin[A.albedo[3 * i + 1]] * dg * k + s * sg);
+    colour[4 * i + 2] = enc(toLin[A.albedo[3 * i + 2]] * db * k + s * sb);
+  }
+}
+
+// ---- drawing: one quad per splat, sorted back to front, blended in display space like the trainer
+const canvas = $("c"), gl = canvas.getContext("webgl2", { antialias: false, preserveDrawingBuffer: true });
+if (!gl) { $("msg").textContent = "this viewer needs WebGL2"; throw "no webgl2"; }
+const vs = `#version 300 es
+precision highp float; precision highp int; precision highp sampler2D;
+uniform sampler2D geo, col; uniform mat3 R; uniform float dist, f; uniform vec2 size, shift;
+in uint id; out vec4 c; out vec2 q;
+const vec2 corner[4] = vec2[4](vec2(-1,-1), vec2(1,-1), vec2(-1,1), vec2(1,1));
+void main() {
+  int i = int(id);
+  vec4 a = texelFetch(geo, ivec2((i & 511) * 3, i >> 9), 0), b = texelFetch(geo, ivec2((i & 511) * 3 + 1, i >> 9), 0),
+       d = texelFetch(geo, ivec2((i & 511) * 3 + 2, i >> 9), 0);
+  c = texelFetch(col, ivec2(i & 511, i >> 9), 0);
+  vec3 p = R * a.xyz + vec3(0, 0, dist);
+  mat3 S = R * mat3(a.w, b.x, b.y, b.x, b.z, b.w, b.y, b.w, d.x) * transpose(R);
+  vec3 jx = vec3(f / p.z, 0, -f * p.x / (p.z * p.z)), jy = vec3(0, f / p.z, -f * p.y / (p.z * p.z));
+  float A = dot(jx, S * jx) + .3, B = dot(jx, S * jy), C = dot(jy, S * jy) + .3;
+  float mid = .5 * (A + C), r = sqrt(max(.25 * (A - C) * (A - C) + B * B, 1e-9)), l1 = mid + r, l2 = max(mid - r, .05);
+  vec2 e = abs(B) > 1e-6 ? normalize(vec2(B, l1 - A)) : (A >= C ? vec2(1, 0) : vec2(0, 1));
+  q = corner[gl_VertexID] * 3.;
+  vec2 px = f * p.xy / p.z + shift + q.x * sqrt(l1) * e + q.y * sqrt(l2) * vec2(-e.y, e.x);
+  gl_Position = vec4(px.x * 2. / size.x, -px.y * 2. / size.y, 0, 1);
+}`, fs = `#version 300 es
+precision highp float; in vec4 c; in vec2 q; out vec4 o;
+void main() { float a = c.a * exp(-.5 * dot(q, q)); if (a < 1. / 255.) discard; o = vec4(c.rgb * a, a); }`;
+const prog = gl.createProgram();
+for (const [t, s] of [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]]) {
+  const sh = gl.createShader(t); gl.shaderSource(sh, s); gl.compileShader(sh);
+  if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) throw gl.getShaderInfoLog(sh);
+  gl.attachShader(prog, sh);
+}
+gl.linkProgram(prog); gl.useProgram(prog);
+const U = Object.fromEntries(["geo", "col", "R", "dist", "f", "size", "shift"].map(k => [k, gl.getUniformLocation(prog, k)]));
+const rows = Math.ceil(n / 512), geo = new Float32Array(512 * 3 * 4 * rows), colTex = new Uint8Array(512 * 4 * rows);
+for (let i = 0; i < n; i++) { geo.set(A.pos.subarray(3 * i, 3 * i + 3), 12 * i); geo.set(A.cov.subarray(6 * i, 6 * i + 6), 12 * i + 3); }
+function texture(unit) {
+  gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
+  for (const p of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D, p, gl.NEAREST);
+}
+texture(0); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, 512 * 3, rows, 0, gl.RGBA, gl.FLOAT, geo);
+texture(1);
+gl.uniform1i(U.geo, 0); gl.uniform1i(U.col, 1);
+const ids = new Uint32Array(n), depth = new Float32Array(n), counts = new Uint32Array(65537);
+gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+const loc = gl.getAttribLocation(prog, "id");
+gl.enableVertexAttribArray(loc); gl.vertexAttribIPointer(loc, 1, gl.UNSIGNED_INT, 0, 0); gl.vertexAttribDivisor(loc, 1);
+gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+
+function sort(R) {
+  let lo = 1e9, hi = -1e9;
+  for (let i = 0; i < n; i++) {
+    const z = depth[i] = R[6] * A.pos[3 * i] + R[7] * A.pos[3 * i + 1] + R[8] * A.pos[3 * i + 2];
+    if (z < lo) lo = z; if (z > hi) hi = z;
+  }
+  counts.fill(0);
+  const k = 65535 / (hi - lo || 1), key = i => ((hi - depth[i]) * k) | 0;    // far first
+  for (let i = 0; i < n; i++) counts[key(i) + 1]++;
+  for (let i = 0; i < 65536; i++) counts[i + 1] += counts[i];
+  for (let i = 0; i < n; i++) ids[counts[key(i)]++] = i;
+}
+
+let queued = false;
+function draw() {
+  queued = false;
+  const dpr = Math.min(devicePixelRatio || 1, 2), w = Math.round(innerWidth * dpr), h = Math.round(innerHeight * dpr);
+  if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+  gl.viewport(0, 0, w, h);
+  shade();
+  colTex.set(colour);
+  gl.activeTexture(gl.TEXTURE1);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, 512, rows, 0, gl.RGBA, gl.UNSIGNED_BYTE, colTex);
+  const R = camera();
+  sort(R);
+  gl.bufferData(gl.ARRAY_BUFFER, ids, gl.DYNAMIC_DRAW);
+  gl.uniformMatrix3fv(U.R, true, R);
+  gl.uniform1f(U.dist, H.dist);
+  gl.uniform1f(U.f, H.f_over_h * Math.min(h, w * 1.33) * view.zoom);
+  gl.uniform2f(U.size, w, h);
+  gl.uniform2f(U.shift, view.px * dpr, view.py * dpr);
+  gl.clearColor(.09, .1, .11, 1); gl.clear(gl.COLOR_BUFFER_BIT);
+  gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, n);
+}
+const redraw = () => { if (!queued) { queued = true; requestAnimationFrame(draw); } };
+
+// ---- controls
+const pts = new Map();
+const wrap = a => ((a + 180) % 360 + 360) % 360 - 180;
+canvas.addEventListener("pointerdown", e => { canvas.setPointerCapture(e.pointerId); pts.set(e.pointerId, [e.clientX, e.clientY]); });
+for (const t of ["pointerup", "pointercancel"]) canvas.addEventListener(t, e => pts.delete(e.pointerId));
+canvas.addEventListener("pointermove", e => {
+  const p = pts.get(e.pointerId);
+  if (!p) return;
+  const dx = e.clientX - p[0], dy = e.clientY - p[1];
+  if (pts.size === 2) {
+    const o = [...pts].find(([id]) => id !== e.pointerId)[1];
+    view.zoom = Math.min(8, Math.max(.4, view.zoom * Math.hypot(e.clientX - o[0], e.clientY - o[1]) / Math.max(1, Math.hypot(p[0] - o[0], p[1] - o[1]))));
+  } else if (e.shiftKey) {
+    $("az").value = wrap(+$("az").value + dx * .5); $("el").value = +$("el").value - dy * .5;
+  } else { view.spin -= dx * .4; view.elev = Math.min(85, Math.max(-60, view.elev + dy * .3)); }
+  pts.set(e.pointerId, [e.clientX, e.clientY]);
+  redraw();
+});
+canvas.addEventListener("wheel", e => { e.preventDefault(); view.zoom = Math.min(8, Math.max(.4, view.zoom * Math.exp(-e.deltaY * .001))); redraw(); }, { passive: false });
+$("attach").addEventListener("change", () => { attachedSpin = view.spin; });
+$("ui").addEventListener("input", () => { $("lamp").hidden = mode() !== "lamp"; redraw(); });
+addEventListener("resize", redraw);
+$("msg").remove();
+draw();
+window.relight = { view, draw, colour, n };
+</script>
+</body>
+</html>

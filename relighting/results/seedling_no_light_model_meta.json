@@ -1,0 +1,26 @@
+{
+ "folder": "../examples/360tarama1",
+ "frames": 256,
+ "size": [
+  210,
+  280
+ ],
+ "iters": 7000,
+ "gaussians": 59771,
+ "reverse": true,
+ "per_turn_refined": 255.75818282807657,
+ "elev_deg": -3.15309856028503,
+ "tilt_deg": 5.225999288237958,
+ "axis_x": 0.01882592774927616,
+ "no_light": true,
+ "gloss": 20.0,
+ "seconds": 5099.842168092728,
+ "test_psnr": 29.93425166606903,
+ "test_psnr_light_only": 29.93425166606903,
+ "test_psnr_on_specimen": {
+  "full": 32.1824449300766,
+  "light_only": 32.1824449300766,
+  "unlit": 32.1824449300766
+ },
+ "resid_rms": 0.0
+}

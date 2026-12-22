@@ -12,6 +12,7 @@ assets they load, so GitHub Pages can serve them.
 | Gaussian splatting | [purple flower](https://oyetkin.github.io/SpecimenViewer/experiments/gaussian_splatting/viewer.html?scan=purple_flower) · [LED](https://oyetkin.github.io/SpecimenViewer/experiments/gaussian_splatting/viewer.html?scan=led) · [seedling](https://oyetkin.github.io/SpecimenViewer/experiments/gaussian_splatting/viewer.html?scan=seedling) | 20 / 28 / 16 MB ply | Standard 3DGS .ply with SH degree 3, drawn with [GaussianSplats3D](https://github.com/mkkellogg/GaussianSplats3D). Left drag orbits, right drag pans, wheel zooms. |
 | Gaussian splatting + SEVA views | [purple flower, +20° ring](https://oyetkin.github.io/SpecimenViewer/experiments/gaussian_splatting/viewer.html?scan=purple_flower_seva) · [purple flower, all rings](https://oyetkin.github.io/SpecimenViewer/experiments/gaussian_splatting/viewer.html?scan=purple_flower_seva_all) · [seedling, +20/+40° rings](https://oyetkin.github.io/SpecimenViewer/experiments/gaussian_splatting/viewer.html?scan=seedling_seva) · [seedling, all rings](https://oyetkin.github.io/SpecimenViewer/experiments/gaussian_splatting/viewer.html?scan=seedling_seva_all) | 16-18 MB ply each | Same splats trained with extra synthetic views from [Stable Virtual Camera](../seva/README.md) above and below the capture height. Best seen from above; compare with the plain flower. |
 | Blender model (separate fitted petals, sepals, stamens; Cycles renders) | [purple flower](https://oyetkin.github.io/SpecimenViewer/blender_model/wide.html) | 23 MB, 988 pictures | Drag to turn and rise to straight above. Method, failures and the .blend file in [`blender_model/`](../blender_model/). |
+| Relightable Gaussian splat | [seedling with a movable lamp](https://oyetkin.github.io/SpecimenViewer/experiments/gaussian_splatting/relight.html) · [seedling, light removed](https://oyetkin.github.io/SpecimenViewer/experiments/gaussian_splatting/viewer.html?scan=seedling_unlit) | 6.5 / 2.4 MB | The microscope lamp is estimated and taken out of the colours; method and failures in [`relighting/`](../relighting/). |
 
 Held-out PSNR (frames left out of training): light field n/a (it shows the photos themselves),
 SDF mesh 30.7 dB, splats 32.1 dB (purple flower), 28.7 dB (LED) and 30.9 dB (seedling, 360tarama1); with SEVA views 31.2 dB
@@ -33,6 +34,7 @@ light_field/purple_flower.html        copy of light_field/demo/purple_flower_lig
 sdf_mesh/purple_flower.html           sdf_mesh/viewer.html, defaulting to purple_flower.glb
 sdf_mesh/purple_flower.glb            copy of sdf_mesh/results/purple_flower/mesh_cropped.glb
 gaussian_splatting/viewer.html        splat viewer (?scan=purple_flower | purple_flower_seva | purple_flower_seva_all | led | seedling | seedling_seva | seedling_seva_all)
+gaussian_splatting/relight.html       relightable splat viewer (loads seedling_relight.bin)
 gaussian_splatting/*.ply, *.json      trained splats and their training metadata
 ```
 
