@@ -66,4 +66,4 @@ The original concept comes from a student project at Izmir Science High School (
 
 > Yetkin, O., Akcin, E., Gokcan, H., Karaoglu, F., Savasan, B., Sendemir, A. Development of a Low Cost Open Source 3D Scanner and Viewer for Biological Specimens. IITEEC 2019 International Instructional Technologies in Engineering Education Conference, March 29, 2019, Ege University, Izmir, Turkey. [Full text (PDF)](docs/IITEEC2019_Yetkin_et_al.pdf)
 
-The microscopic scans were performed by another group of students in 2022 (Cansu Yetkin, Kerem Bozkaya, Bulut Bolcal, Caglar Balik) as an entry into the 2023 TEKNOFEST competition.
+The microscopic scans were performed by another group of students in 2022 ([Cansu Yetkin](https://www.linkedin.com/in/cansu-yetkin-a60032339/), [Kerem Bozkaya](https://www.linkedin.com/in/kerem-bozkaya-6101a0418/), Bulut Bolcal, Caglar Balik) as an entry into the 2023 TEKNOFEST competition.
