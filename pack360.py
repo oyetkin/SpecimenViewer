@@ -619,7 +619,8 @@ def write_rings(images, hf, vf, args, name):
     urls, sizes = [], []
     for v in range(vf):
         row = images[v * hf:(v + 1) * hf]
-        path = os.path.join(folder, f"row{v:02d}.bin")
+        # an image extension, because servers that gzip unknown types (GitHub Pages) then break byte ranges
+        path = os.path.join(folder, f"row{v:02d}.{args.codec}")
         with open(path, "wb") as f:
             f.write(b"".join(row))
         urls.append(os.path.relpath(path, os.path.dirname(os.path.abspath(args.out))).replace(os.sep, "/"))

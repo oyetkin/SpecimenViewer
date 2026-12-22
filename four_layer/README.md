@@ -41,7 +41,7 @@ browser, not on a real one.
 
 ## Files
 
-`1_real_scan/` to `4_point_cloud/` hold the pictures (WebP), one file per ring. The page loads a ring when it is needed, so it
+`1_real_scan/` to `4_point_cloud/` hold the pictures, one file per ring: its 256 WebP images one after the other (an image program shows only the first). The page loads a ring when it is needed, so it
 has to be on a web server (`python -m http.server`), not opened from disk.
 
 ```bash
