@@ -3,3 +3,4 @@ __pycache__/
 # raw SEVA grid outputs (hundreds of MB); packed JPEGs live in synthetic_views/
 seva/runs/synth*/
 seva/runs/test_gt/
+*.blend1

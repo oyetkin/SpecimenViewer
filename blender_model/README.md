@@ -63,8 +63,8 @@ one solid object: views from above are extrapolated only in what the camera coul
    petals, depth of field, the backdrop as a curved sheet, and the turntable as an animated empty.
 5. **Light** (`calibrate_lights.py`). The scene is rendered once per lamp and the lamp strengths are solved
    against the photos. The answer is one lamp at the front left. The remaining error on the specimen is
-   0.11 (0 to 1 brightness scale).
-6. **Renders** (`render_grid.py`). Cycles on a 4-core CPU, about 3.4 s a picture. No paid GPU was used.
+   0.11 (0 to 1 brightness scale); over whole frames the finished renders score 24.6 dB against the photos.
+6. **Renders** (`render_grid.py`). Cycles on a 4-core CPU, about 65 minutes for all 988 pictures. No paid GPU was used.
 
 ```bash
 pip install bpy torch numpy scipy pillow opencv-python-headless trimesh ninja   # Python 3.13, g++ for the rasterizer
@@ -98,7 +98,7 @@ creased putty by distance in plan raised a false ridge at its steep edge; it is 
 - The first petal shows its pale outer side at 300°, where the photo shows blue.
 - The leaf scrap stuck to the putty is only paint, not a shape, and the blurred dark spot that drifts through
   the right of some scan frames is left out.
-- Petals cross slightly at their bases, visible from straight above.
+- Petals cross slightly at their bases, and one petal keeps a greyish rim, both visible from above.
 
 ## Files
 
