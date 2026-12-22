@@ -1,0 +1,47 @@
+[15:09:01] 256 frames 420x560 (reversed)
+[15:09:01] frames per turn: 259.14
+[15:09:37] backdrop plate and mattes done
+[15:09:46] ring +5 deg: 52 pictures
+[15:09:53] ring +10 deg: 52 pictures
+[15:10:00] ring +15 deg: 52 pictures
+[15:10:08] ring +20 deg: 52 pictures
+[15:10:16] ring +25 deg: 52 pictures
+[15:10:24] ring +30 deg: 52 pictures
+[15:10:31] ring +35 deg: 52 pictures
+[15:10:39] ring +40 deg: 52 pictures
+[15:10:48] ring +45 deg: 52 pictures
+[15:10:57] ring +50 deg: 52 pictures
+[15:11:06] ring +55 deg: 52 pictures
+[15:11:14] ring +60 deg: 52 pictures
+[15:11:23] ring +65 deg: 52 pictures
+[15:11:32] ring +70 deg: 52 pictures
+[15:11:41] ring +75 deg: 52 pictures
+[15:11:49] ring +80 deg: 52 pictures
+[15:11:58] ring +85 deg: 52 pictures
+[15:12:06] ring +90 deg: 52 pictures
+[15:24:39] visual hull: 1409019 voxels of 10648000, silhouette IoU 0.904
+[15:25:11] photo carve 0: 85063 surface voxels, removed 22850 (colour 8157, backdrop 15986)
+[15:25:42] photo carve 1: 84761 surface voxels, removed 21317 (colour 6489, backdrop 15683)
+[15:26:11] photo carve 2: 84784 surface voxels, removed 20251 (colour 5216, backdrop 15761)
+[15:26:41] photo carve 3: 84909 surface voxels, removed 19349 (colour 4155, backdrop 15809)
+[15:27:08] photo carve 4: 84932 surface voxels, removed 18832 (colour 3498, backdrop 15894)
+[15:27:37] photo carve 5: 84936 surface voxels, removed 18269 (colour 2831, backdrop 15937)
+[15:28:04] photo carve 6: 84948 surface voxels, removed 17797 (colour 2322, backdrop 15942)
+[15:28:29] photo carve 7: 84851 surface voxels, removed 17320 (colour 1932, backdrop 15820)
+[15:28:56] photo carve 8: 84638 surface voxels, removed 16832 (colour 1624, backdrop 15630)
+[15:29:21] photo carve 9: 84407 surface voxels, removed 16312 (colour 1332, backdrop 15392)
+[15:29:48] photo carve 10: 84061 surface voxels, removed 15850 (colour 1163, backdrop 15092)
+[15:30:15] photo carve 11: 83694 surface voxels, removed 15407 (colour 1001, backdrop 14799)
+[15:30:43] photo carve 12: 83313 surface voxels, removed 14949 (colour 887, backdrop 14450)
+[15:31:16] photo carve 13: 82942 surface voxels, removed 14552 (colour 770, backdrop 14134)
+[15:31:46] photo carve 14: 82557 surface voxels, removed 14150 (colour 734, backdrop 13772)
+[15:32:12] photo carve 15: 82201 surface voxels, removed 13788 (colour 713, backdrop 13422)
+[15:32:40] photo carve 16: 81830 surface voxels, removed 13430 (colour 670, backdrop 13101)
+[15:33:08] photo carve 17: 81473 surface voxels, removed 13045 (colour 626, backdrop 12726)
+[15:33:37] photo carve 18: 81086 surface voxels, removed 12657 (colour 579, backdrop 12393)
+[15:34:03] photo carve 19: 80773 surface voxels, removed 12295 (colour 487, backdrop 12099)
+[15:34:03] after photo-consistency carving: 1079767 voxels
+[15:34:04] proxy mesh: 39999 vertices, 79998 faces
+[15:34:21] baked vertex colours: 82.5% of vertices seen by some frame
+[15:34:52] frames encoded: 17.4 MB
+[15:34:52] wrote /tmp/lf_r/viewer.html (25.7 MB)

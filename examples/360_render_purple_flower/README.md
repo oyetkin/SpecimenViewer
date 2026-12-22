@@ -4,7 +4,7 @@
 photograph in [`360_scan_purple_flower`](../360_scan_purple_flower/) and with the same file name:
 `Frame0017.png` here is the same turntable position as `Frame0017.png` there. **These are pictures of a
 fitted model, not photographs.** The full set with 18 more rings, up to 90 degrees, and the viewer
-are in [`360_render_purple_flower_rings`](../360_render_purple_flower_rings/).
+are in [`four_layer`](../../four_layer/).
 
 ![Photographs above, renders below](../../blender_model/images/scan_vs_blender.jpg)
 

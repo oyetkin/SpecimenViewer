@@ -2,7 +2,7 @@
 
 `pack360.py` packs turntable / multi-layer specimen scans into a single self-contained HTML viewer (drag to rotate, switch layers, WebXR stereo mode for VR headsets).
 
-**Live demos:** [seedling](https://oyetkin.github.io/SpecimenViewer/) · [purple flower](https://oyetkin.github.io/SpecimenViewer/360_scan_purple_flower.html) · [white flower](https://oyetkin.github.io/SpecimenViewer/360_scan_white_flower.html) · [flower bud](https://oyetkin.github.io/SpecimenViewer/360_scan_flower_bud.html) · [LED](https://oyetkin.github.io/SpecimenViewer/360_scan_led.html)
+**Live demos:** [four layers: real scan, Blender render, wireframe, point cloud](https://oyetkin.github.io/SpecimenViewer/) · [seedling](https://oyetkin.github.io/SpecimenViewer/360_scan_seedling.html) · [purple flower](https://oyetkin.github.io/SpecimenViewer/360_scan_purple_flower.html) · [white flower](https://oyetkin.github.io/SpecimenViewer/360_scan_white_flower.html) · [flower bud](https://oyetkin.github.io/SpecimenViewer/360_scan_flower_bud.html) · [LED](https://oyetkin.github.io/SpecimenViewer/360_scan_led.html)
 
 ## Requirements
 
@@ -26,12 +26,18 @@ python pack360.py examples/360_scan_purple_flower -out purple_flower.html
 # 2018 two-layer, two-axis scan (scan.inf + preview.jpg per layer)
 python pack360.py examples/2018_heart/katman1B examples/2018_heart/katman2B -out heart.html
 
-# rings around a turntable, 0 to 90 degrees up (renders of a Blender model): frame numbers instead of
-# degrees in scan.inf, so give the frames per turn, and the camera elevation of the lowest ring for VR
-python pack360.py examples/360_render_purple_flower_rings -frames360 259.137 -ring_elev -6.6 -quality 82 -out rings.html
+# layers with different structure: one sweep next to three layers of 19 rings (0 to 90 degrees up)
+python four_layer/build.py /tmp/rings /tmp/layers        # prepares the layer folders and runs pack360.py
 ```
 
-With `-ring_elev` VR keeps real depth and an upright picture on the high rings, and moving your head up or down changes ring. Frames may also be `.webp` or `.jpg`.
+Layers do not have to match. Each folder is read for what it is: its own `scan.inf` (rows are heights, columns turntable
+steps) or, without one, a single sweep. The viewer shows each layer at its nearest frame, and when a layer lacks the
+current height it glides to one the layers share before switching. See [`four_layer/`](four_layer/).
+
+- `-frames360 N`: with a `scan.inf`, its horizontal numbers are then frame numbers, N to a full turn.
+- `-split DIR`: keeps the frames out of the page, one file per layer and row, loaded when needed. For big scans; the page then needs a web server.
+- `-ring_elev DEG`: camera elevation of the lowest ring. VR then keeps real depth and an upright picture on the high rings, and moving your head up or down changes ring.
+- Frames may also be `.webp` or `.jpg`.
 
 ## VR
 

@@ -1,0 +1,5 @@
+# GitHub Pages: raw inputs and outputs of the view-synthesis runs stay in the repository but off the site,
+# which has a 1 GB limit.
+exclude:
+  - seva/runs
+  - seva/jobs

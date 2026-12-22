@@ -1,6 +1,6 @@
 """Lay the ring renders out as extra training views for ../gaussian_splatting/train.py.
 
-    python rings_for_splats.py ../examples/360_render_purple_flower_rings /tmp/splat_rings --every 5
+    python rings_for_splats.py /tmp/rings /tmp/splat_rings --every 5
     python ../gaussian_splatting/train.py ../examples/360_render_purple_flower -out runs/render --reverse \
         --extra_views /tmp/splat_rings --extra_prob 0.7 --extra_weight 1
 

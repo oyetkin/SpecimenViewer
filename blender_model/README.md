@@ -8,9 +8,9 @@ the scan's camera, light, backdrop and eyepiece rebuilt around it.
 renders at the spacing of the [SEVA wide-angle set](../synthetic_views/README.md) (7° around, 5° up).
 Scene file: [`purple_flower.blend`](purple_flower.blend) (textures packed, millimetres).
 
-**[Open it in the specimen viewer, with VR](https://oyetkin.github.io/SpecimenViewer/examples/360_render_purple_flower_rings/)**:
+**[Open it in the specimen viewer, with VR](https://oyetkin.github.io/SpecimenViewer/)**:
 every step of the scan (1.4°) on 19 rings from the capture height to 90° higher,
-[4,864 renders](../examples/360_render_purple_flower_rings/). The same renders were also put through the
+[4,864 renders](../four_layer/), next to the real scan, a wireframe and a point cloud. The same renders were also put through the
 [Gaussian splat and light field pipelines](../experiments/from_blender_renders/).
 
 ![Scan frames above, Blender renders below](images/scan_vs_blender.jpg)
