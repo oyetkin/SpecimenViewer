@@ -31,7 +31,7 @@ up at the flower from 6.6° below, so the "90°" ring is 83.4° above the horizo
 ## VR
 
 Move your head sideways to look round the flower and up or down to change ring; the thumbstick or a pinch turns and
-tilts further; the panel switches layer. On the high rings the eyes sit further apart along the ring (up to 24°) and
+tilts further; the layer names beside the photo, or the panel, switch layer. On the high rings the eyes sit further apart along the ring (up to 24°) and
 each picture is rolled back upright. Without that, two neighbouring pictures from above differ by a spin and show no depth.
 
 ![Left and right eye](images/vr_eyes.jpg)

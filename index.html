@@ -430,7 +430,8 @@ function vrInit(session) {
     labelTex: tex(), labelCanvas: label, labelText: "",
     panelTex: tex(), panelCanvas: panel, panelKey: "", hover: -1,
     dotTex: tex([90, 220, 255, 255]), handleTex: tex([110, 110, 120, 255]),
-    linksTex: tex(), linksCanvas: Object.assign(document.createElement("canvas"), { width: 352, height: 102 * Math.max(1, LINKS.length) }), linksKey: "", cursorTex: tex([255, 255, 255, 255]),
+    linksTex: tex(), linksCanvas: columnCanvas(LINKS.length), linksKey: "",
+    sideTex: tex(), sideCanvas: columnCanvas(SIDE.length), sideKey: "", cursorTex: tex([255, 255, 255, 255]),
     dynBuf: gl.createBuffer(), dots: [], cursors: [],
     refSpace: null, stickAcc: [0, 0], spinAcc: 0, buttons: new Map(), hands: new Map(), lastPress: 0,
     loc: { p: gl.getAttribLocation(prog, "p"), t: gl.getAttribLocation(prog, "t"),
@@ -473,16 +474,31 @@ function buttonAt(hit) {
   return i < PANEL_BUTTONS.length ? i : -1;
 }
 const LINKS = S.links || [];
-function linkAt(hit) {                     // vertical column of page links beside the panel
-  if (!hit || !LINKS.length) return -1;
-  const row = Math.floor(hit.y * LINKS.length), fy = hit.y * LINKS.length - row;
+function columnAt(hit, n, base) {          // row of a vertical column of n buttons, as base + row
+  if (!hit || !n) return -1;
+  const row = Math.floor(hit.y * n), fy = hit.y * n - row;
   if (fy < 0.1 || fy > 0.9 || hit.x < 0.04 || hit.x > 0.96) return -1;
-  return 100 + row;
+  return base + row;
+}
+const linkAt = hit => columnAt(hit, LINKS.length, 100);              // page links beside the panel
+const SIDE = S.layers.length > 1 ? S.layers.map((L, i) => ({ label: L.name, i })) : [];
+const sideAt = hit => columnAt(hit, SIDE.length, 200);               // layer buttons beside the photo
+function columnCanvas(n) { return Object.assign(document.createElement("canvas"), { width: 352, height: 102 * Math.max(1, n) }); }
+function drawColumn(c, items, base, isOn) {
+  const g = c.getContext("2d"), bh = c.height / items.length, fit = c.width * 0.84;
+  g.fillStyle = "#1b1b1f"; g.fillRect(0, 0, c.width, c.height);
+  g.font = "600 40px system-ui, sans-serif"; g.textAlign = "center"; g.textBaseline = "middle";
+  items.forEach((it, i) => {
+    g.fillStyle = isOn(it) ? "#b8322b" : xr.hover === base + i ? "#3d6fe0" : "#3a3a42";
+    g.beginPath(); g.roundRect(c.width * 0.04, i * bh + bh * 0.1, c.width * 0.92, bh * 0.8, 18); g.fill();
+    g.fillStyle = "#fff"; g.fillText(it.label, c.width / 2, i * bh + bh / 2, fit);
+  });
 }
 function pressButton(i) {
   const now = performance.now();
   if (i < 0 || now - xr.lastPress < 350) return;
   xr.lastPress = now;
+  if (i >= 200) { setLayer(i - 200); xr.want = [-1, -1]; return; }
   if (i >= 100) {                          // page link: the next page re-enters VR where the browser allows
     const L = LINKS[i - 100];
     if (L && !L.here) location.href = L.url.split("#")[0];
@@ -525,6 +541,10 @@ function vrPhotoGeometry() {             // photo 0.8 m tall at size 1, label ju
   const ph = 0.8 * xr.scale, pw = ph * S.width / S.height;
   L.photo = quadBuffer({ c: L.photoC, u: L.r, v: L.up, w: pw, h: ph }, L.photo);
   L.label = quadBuffer({ c: V3.add(L.photoC, [0, -ph / 2 - 0.06, 0]), u: L.r, v: L.up, w: 0.75, h: 0.07 }, L.label);
+  if (SIDE.length) {                       // layer buttons to the right of the photo, level with its middle
+    const w = 0.3, h = 0.087 * SIDE.length;
+    L.side = quadBuffer({ c: V3.add(L.photoC, V3.mul(L.r, pw / 2 + 0.03 + w / 2)), u: L.r, v: L.up, w, h }, L.side);
+  }
 }
 
 function vrUpload(eye, idx) {          // fetch the decoded frame and put it on that eye's texture
@@ -555,16 +575,16 @@ function vrTextures() {
   }
   if (LINKS.length && xr.linksKey !== xr.hover + "") {
     xr.linksKey = xr.hover + "";
-    const c = xr.linksCanvas, g = c.getContext("2d"), bh = c.height / LINKS.length;
-    g.fillStyle = "#1b1b1f"; g.fillRect(0, 0, c.width, c.height);
-    g.font = "600 40px system-ui, sans-serif"; g.textAlign = "center"; g.textBaseline = "middle";
-    LINKS.forEach((L, i) => {
-      g.fillStyle = L.here ? "#b8322b" : xr.hover === 100 + i ? "#3d6fe0" : "#3a3a42";
-      g.beginPath(); g.roundRect(c.width * 0.04, i * bh + bh * 0.1, c.width * 0.92, bh * 0.8, 18); g.fill();
-      g.fillStyle = "#fff"; g.fillText(L.label, c.width / 2, i * bh + bh / 2);
-    });
+    drawColumn(xr.linksCanvas, LINKS, 100, L => L.here);
     gl.bindTexture(gl.TEXTURE_2D, xr.linksTex);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, c);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, xr.linksCanvas);
+  }
+  const sideKey = xr.hover + "," + state.layer;
+  if (SIDE.length && xr.sideKey !== sideKey) {
+    xr.sideKey = sideKey;
+    drawColumn(xr.sideCanvas, SIDE, 200, it => it.i === state.layer);
+    gl.bindTexture(gl.TEXTURE_2D, xr.sideTex);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, xr.sideCanvas);
   }
   const key = [xr.hover, xr.swap, xr.spin, state.layer, xr.headMode].join();
   if (key !== xr.panelKey) {
@@ -602,6 +622,8 @@ function vrInput(frame, dt) {
       if (hit) { xr.cursors.push(hit.p); const b = buttonAt(hit); if (b >= 0) hover = b; }
       const hl = L.links && hitQuad(L.links, o, d);
       if (hl) { xr.cursors.push(hl.p); const b = linkAt(hl); if (b >= 0) hover = b; }
+      const hs = !hit && !hl && L.side && hitQuad(L.side, o, d);
+      if (hs) { xr.cursors.push(hs.p); const b = sideAt(hs); if (b >= 0) hover = b; }
       const hb = hitQuad(L.handle, o, d) || hitQuad(L.label, o, d);
       if (hb) { xr.cursors.push(hb.p); hover = -2; }
     }
@@ -716,6 +738,8 @@ function vrSelectStart(e) {
     if (hit) { pressButton(buttonAt(hit)); return; }
     const hl = L.links && hitQuad(L.links, o, d);
     if (hl) { pressButton(linkAt(hl)); return; }
+    const hs = L.side && hitQuad(L.side, o, d);
+    if (hs) { pressButton(sideAt(hs)); return; }
   }
   const space = src.gripSpace || src.targetRaySpace;
   const pose = e.frame.getPose(space, xr.refSpace);
@@ -799,6 +823,7 @@ function vrFrame(t, frame) {
     draw(Ly.photo, xr.tex[eye]);
     gl.uniform2f(Lc.roll, 1, 0);
     draw(Ly.label, xr.labelTex);
+    if (Ly.side) draw(Ly.side, xr.sideTex);
     draw(Ly.panel, xr.panelTex);
     draw(Ly.handle, xr.handleTex);
     if (Ly.links) draw(Ly.links, xr.linksTex);
