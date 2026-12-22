@@ -39,7 +39,7 @@ def specimen():
 
 
 def sample(n_flower, n_putty, seed=0):
-    """Evenly spread points: position in turntable space, normal, outer and inner sRGB colour."""
+    """Evenly spread points: position in turntable space, normal, outer and inner sRGB colour, part name."""
     rng = np.random.default_rng(seed)
     dg = bpy.context.evaluated_depsgraph_get()
     parts = []
@@ -73,7 +73,7 @@ def sample(n_flower, n_putty, seed=0):
             rgb = B.srgb(np.array(nodes["Principled BSDF"].inputs["Base Color"].default_value[:3]))
         parts.append((ob.name, tri, cr / np.maximum(2 * area[:, None], 1e-12), area, uv, tex if uv is not None else rgb))
     flower = sum(p[3].sum() for p in parts if p[0] != "Putty")
-    P, N, C = [], [], []
+    P, N, C, K = [], [], [], []
     for name, tri, nrm, area, uv, col in parts:
         n = n_putty if name == "Putty" else int(n_flower * area.sum() / flower)
         f = rng.choice(len(area), n, p=area / area.sum())
@@ -81,17 +81,19 @@ def sample(n_flower, n_putty, seed=0):
         w = np.stack([1 - a, a * (1 - b), a * b], 1)
         P.append((tri[f] * w[..., None]).sum(1))
         N.append(nrm[f])
+        K += [name] * n
         if uv is None:
             C.append(np.broadcast_to(col, (n, 2, 3)))
         else:
             q = (uv[f] * w[..., None]).sum(1)
             C.append(np.stack([t[np.clip((q[:, 1] * t.shape[0]).astype(int), 0, t.shape[0] - 1),
                                  np.clip((q[:, 0] * t.shape[1]).astype(int), 0, t.shape[1] - 1)] for t in col], 1))
-    return np.concatenate(P), np.concatenate(N), np.concatenate(C)
+    return np.concatenate(P), np.concatenate(N), np.concatenate(C), np.array(K)
 
 
-def draw_cloud(scene, P, N, C, W, H, radius, bg=0.06):
-    """Points as small opaque discs, nearest on top."""
+def draw_cloud(scene, P, N, C, W, H, radius, bg=0.06, index=False, one_sided=None):
+    """Points as small opaque discs, nearest on top. With index, also which point each pixel shows (-1: none).
+    Points marked one_sided (the putty, a solid lump) are left out when they face away."""
     bpy.context.view_layer.update()
     T = np.array(scene.camera.matrix_world.inverted() @ bpy.data.objects["Turntable"].matrix_world)
     X, n = P @ T[:3, :3].T + T[:3, 3], N @ T[:3, :3].T
@@ -101,8 +103,11 @@ def draw_cloud(scene, P, N, C, W, H, radius, bg=0.06):
     col = np.where(((n * -X).sum(1) > 0)[:, None], C[:, 0], C[:, 1])
     img = np.full((H * W, 3), bg, np.float32)
     zb = np.full(H * W, np.inf)
+    top = np.full(H * W, -1)
     r = int(np.ceil(radius))
     order = np.argsort(-z)
+    if one_sided is not None:
+        order = order[~(one_sided & ((n * -X).sum(1) <= 0))[order]]
     for dy in range(-r, r + 1):
         for dx in range(-r, r + 1):
             if dx * dx + dy * dy > radius * radius:
@@ -116,7 +121,8 @@ def draw_cloud(scene, P, N, C, W, H, radius, bg=0.06):
             near = best < zb
             zb[near] = best[near]
             img[near] = col[who[near]]
-    return img.reshape(H, W, 3)
+            top[near] = who[near]
+    return (img.reshape(H, W, 3), top.reshape(H, W)) if index else img.reshape(H, W, 3)
 
 
 def main():
@@ -131,7 +137,7 @@ def main():
     bpy.ops.wm.open_mainfile(filepath=os.path.abspath(a.blend))
     sc = bpy.context.scene
 
-    P, N, C = sample(a.flower_points, a.putty_points)
+    P, N, C, _ = sample(a.flower_points, a.putty_points)
     tiles = []
     for th, el in VIEWS:
         B.pose(sc, th, el)

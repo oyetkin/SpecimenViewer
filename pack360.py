@@ -6,7 +6,10 @@ Usage:
     python pack360.py [-inf_location DIR_OR_FILE] layer1/ [layer2/ ...] [-out 3dviewer.html]
     python pack360.py parent_folder/ [-out 3dviewer.html]     (finds subfolders with scan.inf)
 
-Each folder given on the command line is one layer. The scan layout comes from scan.inf
+Each folder given on the command line is one layer. Layers need not match: one can be a single
+sweep and another a set of rings, with other steps or picture sizes. Every layer is shown at the
+frame nearest to the current angle, so give them the same zero angle and direction.
+Each folder is read as follows. The scan layout comes from scan.inf
 (the same KEY,VALUE file the 2018 Processing scanner writes):
 
     MIN_VERT_FRAME,60
@@ -144,6 +147,7 @@ class Layout:
 
     def __init__(self, inf=None, nframes=None, wrap=None):
         self.inf = inf
+        self.source_frames = None
         if inf:
             # Same arithmetic as the PDE: the scanner loops with `<`, so MAX is exclusive.
             self.hframes = (inf["MAX_HORIZ_FRAME"] - inf["MIN_HORIZ_FRAME"]) // inf["HORIZ_FRAME_INCREMENT"]
@@ -281,6 +285,13 @@ class FrameFile:
 
     def __init__(self, path, size):
         self.path, self.size = path, size
+
+    def is_webp(self):
+        """Already a WebP of the right size: used as it is, without a second round of compression."""
+        if not self.path.endswith(".webp"):
+            return False
+        with Image.open(self.path) as im:
+            return im.size == self.size
 
     def open(self):
         with Image.open(self.path) as im:
@@ -421,12 +432,15 @@ def detect_turn(frames):
 
 def encode_images(frames, fmt, quality):
     def encode(t):
+        if fmt == "webp" and isinstance(t, FrameFile) and t.is_webp():
+            with open(t.path, "rb") as f:
+                return f.read()
         b = io.BytesIO()
         if fmt == "jpg":
             t.save(b, "JPEG", quality=quality, subsampling=0 if quality >= 95 else 2)
         else:
             t.save(b, "WEBP", quality=quality, method=6)
-        return base64.b64encode(b.getvalue()).decode("ascii")
+        return b.getvalue()
 
     with ThreadPoolExecutor() as pool:        # Pillow releases the GIL while encoding
         return {"images": list(pool.map(encode, frames))}
@@ -495,6 +509,9 @@ def parse_args(argv):
     ap.add_argument("-inf_location", default=None, help="folder containing scan.inf, or the file itself "
                     "(default: the first layer's scan.inf, then ./scan.inf)")
     ap.add_argument("-out", default="3dviewer.html", help="output HTML file (default: 3dviewer.html)")
+    ap.add_argument("-split", default=None, metavar="DIR",
+                    help="for big scans: keep the frames out of the page, one file per layer and row in DIR, "
+                         "loaded when needed (then the page has to be on a web server)")
     ap.add_argument("-codec", choices=("webp", "jpg", "h264"), default="webp")
     ap.add_argument("-quality", type=int, default=None,
                     help="h264: CRF, lower is better (default 12). jpg/webp: 1-100 (default 90)")
@@ -549,6 +566,68 @@ def parse_args(argv):
     return a
 
 
+def layer_inf(folder, inf, forced):
+    """Layers may be built differently: a layer's own scan.inf counts, and a folder of plain
+    Frame####.png is a single sweep even when other layers have several rings."""
+    own = os.path.join(folder, "scan.inf")
+    if os.path.isfile(own) and not forced:
+        return read_inf(own)
+    if inf and not find_preview(folder) and single_axis_pngs(folder):
+        return None
+    return inf
+
+
+def set_angles(layout, frames, inf, args, earlier):
+    """Fills in the layout's angles and returns the frames to keep, in viewing order."""
+    hf, vf = layout.hframes, layout.vframes
+    if args.flip_order:  # scan turned the other way: reverse the horizontal order within each row
+        frames = [frames[v * hf + h] for v in range(vf) for h in reversed(range(hf))]
+        log("frame order reversed (-flip_order)")
+    if inf:
+        if args.frames360:  # rings: the horizontal numbers in scan.inf are frame numbers, not degrees
+            layout.set_turn(args.frames360, hf, True if args.wrap is None else args.wrap)
+            log(f"angles: {360 / args.frames360:.3f} deg/frame (from -frames360)")
+        return frames
+    same = [e for e in earlier if e.vframes == 1 and e.source_frames == hf]
+    if same:  # layers of one scan share the angles found for the first
+        layout.hframes, layout.wrap, layout.h_angles = same[0].hframes, same[0].wrap, same[0].h_angles
+        layout.source_frames = hf
+        return frames[:layout.hframes]
+    if args.frames360:
+        res = (args.frames360, min(hf, int(round(args.frames360))), "from -frames360")
+    elif args.noautoangle:
+        res = (float(hf), hf, "assumed (-noautoangle)")
+    else:
+        res = detect_turn(frames)
+    if res:
+        per, keep, how = res
+        layout.set_turn(per, keep, True if args.wrap is None else args.wrap)
+        log(f"angles: {per:.2f} frames per 360 degrees = {360 / per:.3f} deg/frame ({how}); "
+            f"using {keep} of {hf} frames")
+    else:
+        layout.set_turn(float(hf), hf, False if args.wrap is None else args.wrap)
+        log("angles: could not find a full turn in the images; showing the frames as "
+            f"{360 / hf:.3f} deg/frame without wrap-around (use -frames360 or -wrap to override)")
+    layout.source_frames = hf
+    return frames[:layout.hframes]
+
+
+def write_rings(images, hf, vf, args, name):
+    """-split: the frames of each row go into one file that the page loads when it is needed."""
+    folder = os.path.join(args.split, name)
+    os.makedirs(folder, exist_ok=True)
+    urls, sizes = [], []
+    for v in range(vf):
+        row = images[v * hf:(v + 1) * hf]
+        path = os.path.join(folder, f"row{v:02d}.bin")
+        with open(path, "wb") as f:
+            f.write(b"".join(row))
+        urls.append(os.path.relpath(path, os.path.dirname(os.path.abspath(args.out))).replace(os.sep, "/"))
+        sizes.append([len(x) for x in row])
+    log(f"wrote {vf} file(s) to {folder} ({sum(map(sum, sizes)) / 1e6:.1f} MB)")
+    return {"rows": urls, "sizes": sizes}
+
+
 def main(argv=None):
     args = parse_args(argv if argv is not None else sys.argv[1:])
 
@@ -557,12 +636,10 @@ def main(argv=None):
     inf = read_inf(inf_path) if inf_path else None
     if inf:
         log(f"scan layout from {inf_path}")
-        for L in args.layers:  # the PDE requires every layer to share one scan.inf
-            own = os.path.join(L, "scan.inf")
-            if os.path.isfile(own) and os.path.abspath(own) != os.path.abspath(inf_path) and read_inf(own) != inf:
-                log(f"warning: {own} differs from {inf_path}; using {inf_path} for all layers")
     else:
         log("no scan.inf found: assuming a single-axis 360 degree sweep of Frame####.png")
+    if args.split and args.codec == "h264":
+        sys.exit("pack360: -split works with -codec webp or jpg")
 
     if args.codec == "h264":
         try:
@@ -571,66 +648,41 @@ def main(argv=None):
             sys.exit("pack360: -codec h264 needs PyAV:  pip install av   (or use -codec jpg)")
 
     labels = [s.strip() for s in args.labels.split(",")] if args.labels else []
-    loaded, ref = [], None
-    for folder in args.layers:
-        layout, sheet, tw, th = load_layer(folder, inf, args)
-        key = (layout.hframes, layout.vframes, tw, th)
-        if ref is None:
-            ref = (key, layout)
-        elif key != ref[0]:
-            sys.exit(f"pack360: {folder} is {key[0]}x{key[1]} frames of {key[2]}x{key[3]}, "
-                     f"but the first layer is {ref[0][0]}x{ref[0][1]} of {ref[0][2]}x{ref[0][3]}. "
-                     "All layers must match.")
-        loaded.append((folder, sheet if isinstance(sheet, list) else list(tiles(sheet, layout, tw, th))))
+    layers_out, layouts = [], []
+    for i, folder in enumerate(args.layers):
+        own = layer_inf(folder, inf, args.inf_location)
+        layout, sheet, tw, th = load_layer(folder, own, args)
+        frames = sheet if isinstance(sheet, list) else list(tiles(sheet, layout, tw, th))
         del sheet
-
-    (hf, vf, tw, th), layout = ref
-    if args.flip_order:  # scan turned the other way: reverse the horizontal order within each row
-        loaded = [(fo, [fr[v * hf + h] for v in range(vf) for h in reversed(range(hf))]) for fo, fr in loaded]
-        log("frame order reversed (-flip_order)")
-    if not inf:  # single-axis: work out the angles
-        n = hf
-        if args.frames360:
-            per = args.frames360
-            res = (per, min(n, int(round(per))), "from -frames360")
-        elif args.noautoangle:
-            res = (float(n), n, "assumed (-noautoangle)")
-        else:
-            res = detect_turn(loaded[0][1])
-        if res:
-            per, keep, how = res
-            layout.set_turn(per, keep, True if args.wrap is None else args.wrap)
-            log(f"angles: {per:.2f} frames per 360 degrees = {360 / per:.3f} deg/frame ({how}); "
-                f"using {keep} of {n} frames")
-        else:
-            layout.set_turn(float(n), n, False if args.wrap is None else args.wrap)
-            log("angles: could not find a full turn in the images; showing the frames as "
-                f"{360 / n:.3f} deg/frame without wrap-around (use -frames360 or -wrap to override)")
-        hf = layout.hframes
-        loaded = [(fo, fr[:hf]) for fo, fr in loaded]
-    elif args.frames360:  # rings: the horizontal numbers in scan.inf are frame numbers, not degrees
-        layout.set_turn(args.frames360, hf, True if args.wrap is None else args.wrap)
-        log(f"angles: {360 / args.frames360:.3f} deg/frame (from -frames360)")
-
-    layers_out = []
-    for i, (folder, frames) in enumerate(loaded):
+        frames = set_angles(layout, frames, own, args, layouts)
+        hf, vf = layout.hframes, layout.vframes
         name = labels[i] if i < len(labels) and labels[i] else os.path.basename(os.path.normpath(folder))
-        log(f"encoding layer '{name}' ({len(frames)} frames of {tw}x{th}, {args.codec})")
+        log(f"encoding layer '{name}' ({hf}x{vf} frames of {tw}x{th}, {args.codec})")
         if args.codec == "h264":
             gop = args.gop or min(hf, 32)
             enc = encode_h264(frames, tw, th, args.quality if args.quality is not None else 12, gop)
             enc["gop"] = gop
         else:
             enc = encode_images(frames, args.codec, args.quality if args.quality is not None else 90)
-        enc["name"] = name
+            if args.split:
+                enc = write_rings(enc["images"], hf, vf, args, f"{i + 1}_" + re.sub(r"\W+", "_", name.lower()).strip("_"))
+            else:
+                enc["images"] = [base64.b64encode(x).decode("ascii") for x in enc["images"]]
+        enc.update(name=name, hframes=hf, vframes=vf, width=tw, height=th, wrap=layout.wrap,
+                   hAngles=layout.h_angles, vAngles=layout.v_angles)
         layers_out.append(enc)
+        layouts.append(layout)
+
+    # The viewer steps through the angles of the layer with the most frames; the others show their nearest frame.
+    main_ = layers_out[max(range(len(layouts)), key=lambda i: layouts[i].count)]
+    hf, vf, tw, th = (main_[k] for k in ("hframes", "vframes", "width", "height"))
 
     title = args.title or os.path.splitext(os.path.basename(args.out))[0]
     manifest = {
         "title": title, "codec": args.codec, "mime": {"jpg": "image/jpeg", "webp": "image/webp"}.get(args.codec),
-        "hframes": hf, "vframes": vf, "width": tw, "height": th, "wrap": layout.wrap,
+        "hframes": hf, "vframes": vf, "width": tw, "height": th, "wrap": main_["wrap"],
         "reverse": args.reverse, "reverseV": args.reverse_v, "stereoDeg": args.stereo_deg, "links": _parse_links(args.links, args.out), "swapEyes": not args.noswap, "headFrames": max(0, args.head_frames), "headReverse": not args.head_forward, "ringElev": args.ring_elev, "ringRoll": 1 if args.flip_order else -1,
-        "hAngles": layout.h_angles, "vAngles": layout.v_angles, "layers": layers_out,
+        "hAngles": main_["hAngles"], "vAngles": main_["vAngles"], "layers": layers_out,
     }
     payload = json.dumps(manifest, separators=(",", ":")).replace("</", "<\\/")
     html = VIEWER_HTML.replace("__TITLE__", _html_escape(title)).replace("__DATA__", payload)
@@ -696,7 +748,24 @@ VIEWER_HTML = r"""<!DOCTYPE html>
 <script>
 "use strict";
 const S = JSON.parse(document.getElementById("scan").textContent);
-const H = S.hframes, V = S.vframes, N = H * V;
+const H = S.hframes, V = S.vframes;     // the grid of the layer with the most frames
+for (const L of S.layers) {              // which column and row of layer L is nearest to each of ours
+  const near = (as, a, turn) => {
+    let best = 0, bd = Infinity;
+    as.forEach((x, i) => { let d = Math.abs(x - a); if (turn) d = Math.min(d % 360, 360 - d % 360); if (d < bd - 1e-9) { bd = d; best = i; } });
+    return best;
+  };
+  const same = (a, b) => a.length === b.length && a.every((x, i) => x === b[i]);
+  L.n = L.hframes * L.vframes;
+  L.col = S.hAngles.map((a, i) => same(L.hAngles, S.hAngles) ? i : near(L.hAngles, a, L.wrap));
+  L.row = S.vAngles.map((a, i) => same(L.vAngles, S.vAngles) ? i : near(L.vAngles, a, false));
+  L.snap = L.row.map((r, i) => {         // our row that shows row r of this layer best, nearest to i
+    const err = j => Math.abs(S.vAngles[j] - L.vAngles[r]);
+    return S.vAngles.reduce((b, _, j) => L.row[j] === r && (err(j) < err(b) - 1e-9 || L.row[b] !== r) ? j : b, i);
+  });
+}
+const frameOf = (layer, h, v) => { const L = S.layers[layer]; return L.row[v] * L.hframes + L.col[h]; };
+const KEY = 1e6;                         // cache key: layer * KEY + frame
 const canvas = document.getElementById("view"), ctx = canvas.getContext("2d");
 const hud = document.getElementById("hud"), msg = document.getElementById("msg");
 const stage = document.getElementById("stage");
@@ -724,16 +793,50 @@ function cachePut(k, b) {
   }
 }
 
+// ---- frames kept outside the page (-split): one file per row. Until a row has arrived, the
+// frame that is needed right now is asked for on its own.
+const rowData = new Map(), rowLoading = new Map(), ROWS_KEPT = 30;
+function loadRow(L, r) {
+  const url = L.rows[r];
+  if (rowData.has(url)) return Promise.resolve(rowData.get(url));
+  if (!rowLoading.has(url)) rowLoading.set(url, fetch(url).then(x => {
+    if (!x.ok) throw new Error(url + ": " + x.status);
+    return x.arrayBuffer();
+  }).then(b => {
+    rowData.set(url, b);
+    while (rowData.size > ROWS_KEPT) rowData.delete(rowData.keys().next().value);
+    return b;
+  }).finally(() => rowLoading.delete(url)));
+  return rowLoading.get(url);
+}
+async function rowBytes(L, i) {
+  const r = Math.floor(i / L.hframes), c = i % L.hframes, url = L.rows[r], size = L.sizes[r][c];
+  if (!L.starts) L.starts = L.sizes.map(s => { let t = 0; return s.map(n => (t += n) - n); });
+  const from = L.starts[r][c], cut = b => new Uint8Array(b, from, size);
+  if (rowData.has(url)) { const b = rowData.get(url); rowData.delete(url); rowData.set(url, b); return cut(b); }
+  const whole = loadRow(L, r).then(cut);
+  const one = fetch(url, { headers: { Range: `bytes=${from}-${from + size - 1}` } })
+    .then(x => x.status === 206 ? x.arrayBuffer() : Promise.reject(new Error("no ranges")))
+    .then(b => new Uint8Array(b));
+  return Promise.any([whole, one]);
+}
+function loadRowsAround(layer, v) {
+  const L = S.layers[layer];
+  if (L.rows) for (const d of [0, 1, -1, 2, -2]) if (v + d >= 0 && v + d < V) loadRow(L, L.row[v + d]).catch(() => {});
+}
+
 // ---- sources: per-frame images or an H.264 stream decoded with WebCodecs
 function imageSource(L, li) {
   const pending = new Map();
   return {
     get(i) {
-      const k = li * N + i, hit = cacheGet(k);
+      const k = li * KEY + i, hit = cacheGet(k);
       if (hit) return Promise.resolve(hit);
       if (pending.has(i)) return pending.get(i);
-      const p = createImageBitmap(new Blob([b64bytes(L.images[i])], { type: S.mime }))
-        .then(b => { cachePut(k, b); pending.delete(i); return b; });
+      const p = Promise.resolve(L.rows ? rowBytes(L, i) : b64bytes(L.images[i]))
+        .then(u => createImageBitmap(new Blob([u], { type: S.mime })))
+        .then(b => { cachePut(k, b); pending.delete(i); return b; },
+              e => { pending.delete(i); console.error(e); return null; });
       pending.set(i, p);
       return p;
     }
@@ -741,6 +844,7 @@ function imageSource(L, li) {
 }
 
 function h264Source(L, li) {
+  const N = L.n;
   const data = b64bytes(L.data), off = L.offsets, keys = L.keys;
   const gopStart = new Int32Array(N);
   for (let i = 0, k = 0; i < N; i++) { if (keys[i]) k = i; gopStart[i] = k; }
@@ -769,9 +873,9 @@ function h264Source(L, li) {
       const frames = outs; outs = [];
       for (const f of frames) {
         const i = f.timestamp;
-        const b = await createImageBitmap(f, 0, 0, S.width, S.height);
+        const b = await createImageBitmap(f, 0, 0, L.width, L.height);
         f.close();
-        cachePut(li * N + i, b);
+        cachePut(li * KEY + i, b);
       }
     }).catch(e => { console.error(e); }).finally(() => pendingGop.delete(s));
     pendingGop.set(s, p);
@@ -779,7 +883,7 @@ function h264Source(L, li) {
   }
   return {
     async get(i) {
-      const k = li * N + i;
+      const k = li * KEY + i;
       let b = cacheGet(k);
       if (b) return b;
       await decodeGop(gopStart[i]);
@@ -800,9 +904,10 @@ function fit() {
 }
 let want = 0;
 async function show() {
-  const tok = ++want, { layer, h, v } = state, idx = v * H + h;
-  hud.textContent = `${S.layers[layer].name}   h ${(+S.hAngles[h]).toFixed(1)}°` + (V > 1 ? `   v ${S.vAngles[v]}°` : "")
-                  + `   [${h + 1}/${H}${V > 1 ? `, ${v + 1}/${V}` : ""}]`;
+  const tok = ++want, { layer, h, v } = state, L = S.layers[layer], idx = frameOf(layer, h, v);
+  const HL = L.hframes, VL = L.vframes, hl = idx % HL, vl = Math.floor(idx / HL);
+  hud.textContent = `${L.name}   h ${(+L.hAngles[hl]).toFixed(1)}°` + (V > 1 ? `   v ${L.vAngles[vl]}°` : "")
+                  + `   [${hl + 1}/${HL}${VL > 1 ? `, ${vl + 1}/${VL}` : ""}]` + (V > 1 && VL === 1 ? "   one height only" : "");
   const b = await sources[layer].get(idx);
   if (tok !== want || !b) return;
   shown = b;
@@ -815,12 +920,12 @@ let pfTimer = 0;
 function prefetch(layer, h, v) {
   clearTimeout(pfTimer);
   pfTimer = setTimeout(() => {
-    const idx = v * H + h;
-    S.layers.forEach((_, l) => { if (l !== layer) sources[l].get(idx); });  // instant layer switching
+    S.layers.forEach((_, l) => { if (l !== layer) sources[l].get(frameOf(l, h, S.layers[l].snap[v])); });  // instant layer switching
+    loadRowsAround(layer, v);
     const near = [[h + 1, v], [h - 1, v], [h + 8, v], [h - 8, v], [h, v + 1], [h, v - 1]];
     for (const [hh, vv] of near) {
       const hx = S.wrap ? ((hh % H) + H) % H : hh;
-      if (hx >= 0 && hx < H && vv >= 0 && vv < V) sources[layer].get(vv * H + hx);
+      if (hx >= 0 && hx < H && vv >= 0 && vv < V) sources[layer].get(frameOf(layer, hx, vv));
     }
   }, 120);
 }
@@ -828,12 +933,36 @@ function setMsg(t) { msg.textContent = t; msg.style.display = "block"; window.vi
 
 // ---- state changes
 function setH(h) { state.h = S.wrap ? ((h % H) + H) % H : Math.max(0, Math.min(H - 1, h)); }
-function setV(v) { state.v = Math.max(0, Math.min(V - 1, v)); }
+function setV(v) {                       // only to rows that the current layer has
+  const s = S.layers[state.layer].snap;
+  state.v = s[Math.max(0, Math.min(V - 1, v))];
+}
 function setLayer(l) {
   if (l < 0 || l >= S.layers.length) return;
+  // A layer without the current ring (a scan taken at one height): move there ring by ring in the
+  // layer on show, then switch where the two views match, instead of jumping.
+  const goal = S.layers[l].snap[state.v], tok = ++switching;
+  if (goal !== state.v && l !== state.layer && sources) {
+    mark(l);
+    const step = () => {
+      if (tok !== switching) return;
+      const before = state.v;
+      setV(state.v + Math.sign(goal - state.v));
+      if (state.v === goal || state.v === before) { state.v = goal; show().then(() => setTimeout(() => { if (tok === switching) finish(); }, 60)); return; }
+      show().then(() => setTimeout(step, 30));
+    };
+    const finish = finishSwitch = () => { switching++; finishSwitch = null; state.v = goal; state.layer = l; if (xr) xr.want = [-1, -1]; show(); };
+    step();
+    return;
+  }
+  finishSwitch = null;
   state.layer = l;
-  [...document.querySelectorAll("#layers button")].forEach((b, i) => b.classList.toggle("on", i === l));
+  mark(l);
   show();
+}
+let switching = 0, finishSwitch = null;   // set while gliding to another layer's ring
+function mark(l) {
+  [...document.querySelectorAll("#layers button")].forEach((b, i) => b.classList.toggle("on", i === l));
 }
 function writeHash() {
   const s = `#l=${state.layer}&h=${state.h}&v=${state.v}`;
@@ -842,8 +971,8 @@ function writeHash() {
 function readHash() {
   const p = new URLSearchParams(location.hash.slice(1));
   if (p.has("h")) setH(+p.get("h") | 0);
-  if (p.has("v")) setV(+p.get("v") | 0);
   if (p.has("l")) state.layer = Math.max(0, Math.min(S.layers.length - 1, +p.get("l") | 0));
+  setV(p.has("v") ? +p.get("v") | 0 : state.v);
 }
 
 // ---- input: drag (mouse, touch, pen), arrow keys, number keys
@@ -855,6 +984,7 @@ stage.addEventListener("pointerdown", e => {
   if (e.button !== 0) return;
   stage.setPointerCapture(e.pointerId);
   stage.classList.add("dragging");
+  if (finishSwitch) finishSwitch();
   drag = { x: e.clientX, y: e.clientY, h: state.h, v: state.v };
 });
 stage.addEventListener("pointermove", e => {
@@ -916,7 +1046,8 @@ function viewV() {                       // dragged ring plus the head-tracking 
 // picture is rolled back upright; what is left between the two is the true sideways parallax.
 const RINGS = V > 1 && S.ringElev !== null && S.ringElev !== undefined;
 const MAX_RING_DEG = 24;
-function ringElev() { return (S.ringElev + S.vAngles[viewV()]) * Math.PI / 180; }
+function shownElev() { const L = S.layers[state.layer]; return L.vAngles[L.row[viewV()]]; }
+function ringElev() { return (S.ringElev + shownElev()) * Math.PI / 180; }
 function ringWiden() { return RINGS ? 1 / Math.max(0.05, Math.cos(ringElev())) : 1; }
 function stereoFrames() {
   if (!RINGS) return stereo;
@@ -1107,10 +1238,10 @@ function vrPhotoGeometry() {             // photo 0.8 m tall at size 1, label ju
 }
 
 function vrUpload(eye, idx) {          // fetch the decoded frame and put it on that eye's texture
-  const k = viewV() * H + idx, roll = eyeRoll(idx);
+  const f = frameOf(state.layer, idx, viewV()), k = state.layer * KEY + f, roll = eyeRoll(idx);
   if (xr.want[eye] === k) return;
   xr.want[eye] = k;
-  sources[state.layer].get(k).then(b => {
+  sources[state.layer].get(f).then(b => {
     if (!xr || !b || xr.want[eye] !== k) return;
     const gl = xr.gl;
     gl.bindTexture(gl.TEXTURE_2D, xr.tex[eye]);
@@ -1121,7 +1252,7 @@ function vrUpload(eye, idx) {          // fetch the decoded frame and put it on 
 
 function vrTextures() {
   const t = `${S.layers[state.layer].name}   ${(+S.hAngles[viewH()]).toFixed(1)}°` +
-            (V > 1 ? `   v ${S.vAngles[viewV()]}°` : "") + `   depth ${Math.abs(stereo) * STEP_DEG | 0}°   ✥ grab to move`;
+            (V > 1 ? `   v ${shownElev()}°` : "") + `   depth ${Math.abs(stereo) * STEP_DEG | 0}°   ✥ grab to move`;
   const gl = xr.gl;
   if (t !== xr.labelText) {
     xr.labelText = t;
