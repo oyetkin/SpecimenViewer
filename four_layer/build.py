@@ -12,7 +12,7 @@ import sys
 import tempfile
 from concurrent.futures import ProcessPoolExecutor
 
-from PIL import Image
+from PIL import Image, ImageEnhance
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
@@ -24,10 +24,13 @@ PAGES = [("Four layers", "index.html"), ("Seedling", "360_scan_seedling.html"),
          ("Flower bud", "360_scan_flower_bud.html"), ("LED", "360_scan_led.html")]
 
 
-def webp(job):
-    src, dst, quality = job
+def webp(job):                   # quality None: lossless
+    src, dst, quality, vivid = job
     if not os.path.exists(dst):
-        Image.open(src).convert("RGB").save(dst, "WEBP", quality=quality, method=6)
+        how = dict(quality=quality, method=6) if quality else dict(lossless=True, quality=80, method=4)
+        im = ImageEnhance.Color(Image.open(src).convert("RGB")).enhance(vivid)
+        im.save(dst + ".tmp", "WEBP", **how)
+        os.replace(dst + ".tmp", dst)
 
 
 def main():
@@ -37,13 +40,14 @@ def main():
     folders = [os.path.join(tmp, "scan")]                 # a copy: pack360 leaves a preview sheet in the folder
     shutil.copytree(scan, folders[0], ignore=lambda d, names: [n for n in names if not n.startswith("Frame")], dirs_exist_ok=True)
     jobs = []
-    for name, src, quality in (("render", rings, 82), ("wireframe", os.path.join(layers, "wireframe"), 62),
-                               ("point_cloud", os.path.join(layers, "point_cloud"), 58)):
+    # Lossy WebP halves the resolution of colour, which mixes small dots with the black around them: 1.8 makes up for it.
+    for name, src, quality, vivid in (("render", rings, 82, 1), ("wireframe", os.path.join(layers, "wireframe"), None, 1),
+                               ("point_cloud", os.path.join(layers, "point_cloud"), 50, 1.8)):
         out = os.path.join(tmp, name)
         os.makedirs(out, exist_ok=True)
         with open(os.path.join(out, "scan.inf"), "w") as f:
             f.write(INF)
-        jobs += [(os.path.join(src, n), os.path.join(out, n[:-4] + ".webp"), quality)
+        jobs += [(os.path.join(src, n), os.path.join(out, n[:-4] + ".webp"), quality, vivid)
                  for n in sorted(os.listdir(src)) if n.endswith(".png")]
         folders.append(out)
     with ProcessPoolExecutor() as pool:

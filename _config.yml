@@ -1,5 +1,12 @@
-# GitHub Pages: raw inputs and outputs of the view-synthesis runs stay in the repository but off the site,
+# GitHub Pages: raw scan photos (the pages carry their own copies) and raw view-synthesis runs stay in the repository but off the site,
 # which has a 1 GB limit.
 exclude:
   - seva/runs
   - seva/jobs
+  - examples/360tarama1
+  - examples/360_scan_seedling
+  - examples/360_scan_purple_flower
+  - examples/360_scan_white_flower
+  - examples/360_scan_flower_bud
+  - examples/360_scan_led
+  - examples/2018_heart

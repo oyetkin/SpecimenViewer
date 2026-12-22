@@ -3,8 +3,8 @@
     python render_layers.py --out /tmp/layers --worker 0/4 & ... --worker 3/4
 
 Writes wireframe/ and point_cloud/ Frame<elevation>_<scan frame>.png, picture for picture the same views as
-the renders and the scan: same rig, lens, picture size and eyepiece edge. The backdrop is the flat average grey of
-the scan's. With --match, the points take the brightness the lamps give each part in the renders, so that switching
+the renders and the scan: same rig, lens, picture size and eyepiece edge, drawn on black. The wireframe shows
+every few grid lines of the meshes, and all of them on the anthers. With --match, the points take the brightness the lamps give each part in the renders, so that switching
 between the pictures changes the drawing and not the light. Finished pictures are skipped.
 """
 import argparse
@@ -20,34 +20,6 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import build_scene as B                                         # noqa: E402
 import render_model_views as M                                  # noqa: E402
-
-GREY = 0.55                     # sRGB, the scan's backdrop
-PAPER = 0.66                    # surfaces between the wires
-
-
-def wire_scene(scene, thickness, samples):
-    """Hidden-line look: plain surfaces with the mesh edges in the colour of the part."""
-    paper = M.flat("paper", (B.linear(np.float64(PAPER)),) * 3)
-    for ob in M.specimen():
-        kind = ob.name.split(" ")[0]
-        ob.data.materials.clear()
-        ob.data.materials.append(paper)
-        ob.data.materials.append(M.flat("wire " + ob.name, M.WIRE.get(kind, (0.2, 0.2, 0.2))))
-        mod = ob.modifiers.new("Wire", "WIREFRAME")
-        mod.thickness, mod.use_replace, mod.use_even_offset, mod.offset = thickness, False, False, 0.0
-        mod.material_offset = 1
-    for name in ("Hairs", "Backdrop and table"):
-        bpy.data.objects[name].hide_render = True
-    B.set_lights(scene, {"Room light": 1.0})
-    scene.world.node_tree.nodes["Background"].inputs[0].default_value = (*(B.linear(np.float64(GREY)),) * 3, 1)
-    scene.camera.data.dof.use_dof = False
-    scene.cycles.samples = samples
-    scene.cycles.use_denoising = False
-    scene.cycles.use_light_tree = False
-    scene.cycles.max_bounces = 0
-    for o in scene.objects:
-        if o.type == "LIGHT":
-            o.hide_render = True
 
 
 def match_light(scene, P, N, C, part, step, frames, folder, size, mask):
@@ -85,12 +57,13 @@ def main():
     p.add_argument("--steps", type=int, nargs="+", help="only these turntable steps (0 is the last photo)")
     p.add_argument("--elevations", type=int, nargs="+", default=list(range(0, 91, 5)))
     p.add_argument("--only", choices=("wireframe", "point_cloud"))
-    p.add_argument("--flower_points", type=int, default=130000)
+    p.add_argument("--flower_points", type=int, default=130000, help="dense points that decide what is hidden")
     p.add_argument("--putty_points", type=int, default=110000)
+    p.add_argument("--flower_spacing", type=float, default=0.028, help="least distance between drawn points, mm")
+    p.add_argument("--putty_spacing", type=float, default=0.05)
+    p.add_argument("--dot", type=float, default=0.9, help="dot radius, pixels")
     p.add_argument("--match", help="folder of render_rings.py pictures whose light the points should match")
-    p.add_argument("--samples", type=int, default=9)
-    p.add_argument("--thickness", type=float, default=0.009, help="wire width, mm")
-    p.add_argument("--threads", type=int, default=1)
+    p.add_argument("--wire", type=float, default=0.55, help="half the width of a line, pixels")
     p.add_argument("--worker", default="0/1")
     a = p.parse_args()
     i, n = map(int, a.worker.split("/"))
@@ -99,7 +72,6 @@ def main():
     rig = json.loads(sc["rig"])
     W, H = rig["size"]
     step = 360 / rig["per_turn_refined"]
-    sc.render.threads_mode, sc.render.threads = "FIXED", a.threads
     mask = B.mask_array(rig["size"])
     jobs = [(e, k) for e in a.elevations for k in (a.steps or range(a.frames))][i::n]
 
@@ -118,12 +90,15 @@ def main():
     P, N, C, part = M.sample(a.flower_points, a.putty_points)
     if a.match and a.only != "wireframe":
         C = match_light(sc, P, N, C, part, step, a.frames, a.match, (W, H), mask)
+    keep = M.thin(P, part, lambda name: a.putty_spacing if name == "Putty" else a.flower_spacing)
+    print(f"{len(keep):,} of {len(P):,} points drawn")
     for path in todo("point_cloud"):
-        big = M.draw_cloud(sc, P, N, C, 2 * W, 2 * H, 1.6, bg=GREY, one_sided=part == "Putty")
-        save(path, big.reshape(H, 2, W, 2, 3).mean((1, 3)))
-    wire_scene(sc, a.thickness, a.samples)
+        save(path, M.draw_sparse(sc, P, N, C, keep, W, H, a.dot, lift=0.6, vivid=1.5, one_sided=part == "Putty"))
+    lines = M.mesh_lines()
+    keep = np.arange(len(P), len(P) + len(lines[0]))
+    P, N, C, part = (np.concatenate(two) for two in zip((P, N, C, part), lines))
     for path in todo("wireframe"):
-        save(path, B.srgb(B.render_array(sc, f"/tmp/_layer_{os.getpid()}.exr")))
+        save(path, M.draw_sparse(sc, P, N, C, keep, W, H, a.wire, one_sided=part == "Putty"))
 
 
 if __name__ == "__main__":

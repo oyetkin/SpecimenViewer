@@ -10,8 +10,8 @@ One flower, four pictures of it from the same camera. Keys 1 to 4 or the buttons
 |---|---|---|
 | 1 Real scan | The [microscope photographs](../examples/360_scan_purple_flower/) | 256 around, one height |
 | 2 Blender render | The [fitted model](../blender_model/) rendered in Cycles. **Not photographs**: what the scan camera could not see, mainly the throat and part of the petals' insides, is filled in or assumed | 256 around × 19 heights |
-| 3 Wireframe | The edges of the model's meshes, surfaces in front hiding what is behind | 256 × 19 |
-| 4 Point cloud | 240,000 points on the same surfaces, in the colour the lamps give each part in layer 2 | 256 × 19 |
+| 3 Wireframe | Every few grid lines of the model's meshes, all of them on the anthers, on black; surfaces in front hide what is behind. Stored without loss, so the thin lines stay sharp | 256 × 19 |
+| 4 Point cloud | 23,000 evenly spaced points on the same surfaces, on black, in a brightened version of the colour the lamps give each part in layer 2. Points on hidden surfaces are left out, so nothing shows through the gaps | 256 × 19 |
 
 ## Alignment
 
@@ -42,7 +42,7 @@ browser, not on a real one.
 ## Files
 
 `1_real_scan/` to `4_point_cloud/` hold the pictures, one file per ring: its 256 WebP images one after the other (an image program shows only the first). The page loads all of them
-(172 MB) into memory at launch and unpacks as many as fit, nearest rings first. It has to be on a web server (`python -m http.server`), not opened from disk.
+(about 325 MB) into memory at launch and unpacks as many as fit, nearest rings first. It has to be on a web server (`python -m http.server`), not opened from disk.
 
 ```bash
 cd blender_model

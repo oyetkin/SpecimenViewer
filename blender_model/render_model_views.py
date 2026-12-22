@@ -13,6 +13,7 @@ import sys
 import bpy
 import numpy as np
 from PIL import Image
+from scipy.spatial import cKDTree
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -125,6 +126,103 @@ def draw_cloud(scene, P, N, C, W, H, radius, bg=0.06, index=False, one_sided=Non
     return (img.reshape(H, W, 3), top.reshape(H, W)) if index else img.reshape(H, W, 3)
 
 
+def thin(P, part, spacing, seed=0):
+    """Indices of a sparse, even subset: no two kept points of a part closer than its spacing (mm)."""
+    rng, keep = np.random.default_rng(seed), []
+    for name in np.unique(part):
+        q = np.flatnonzero(part == name)
+        q = q[rng.permutation(len(q))]
+        near = cKDTree(P[q]).query_ball_point(P[q], spacing(name))
+        free = np.ones(len(q), bool)
+        for i, close in enumerate(near):
+            if free[i]:
+                free[close] = False
+                keep.append(q[i])
+    return np.array(keep)
+
+
+def draw_sparse(scene, P, N, C, keep, W, H, radius, lift=1.0, vivid=1.0, one_sided=None, over=4):
+    """The points `keep` as round dots on black. All the points together, as a closed surface, decide what is hidden,
+    so nothing behind shows through the gaps between the dots. lift < 1
+    brightens the darker colours, and vivid > 1 makes up for the colour that small dots lose when they are compressed."""
+    bpy.context.view_layer.update()
+    T = np.array(scene.camera.matrix_world.inverted() @ bpy.data.objects["Turntable"].matrix_world)
+    X, n = P @ T[:3, :3].T + T[:3, 3], N @ T[:3, :3].T
+    f = H / 2 / np.tan(scene.camera.data.angle / 2)
+    z = -X[:, 2]
+    x, y = W / 2 + f * X[:, 0] / z, H / 2 - f * X[:, 1] / z
+    facing = (n * -X).sum(1) / np.linalg.norm(X, axis=1)
+    solid = np.ones(len(P), bool) if one_sided is None else ~(one_sided & (facing <= 0))
+    order = np.flatnonzero(solid)
+    order = order[np.argsort(-z[order])]                        # far to near: the nearest is written last
+    depth = np.full(H * W, np.inf)
+    for dy in range(-2, 3):
+        for dx in range(-2, 3):
+            if dx * dx + dy * dy <= 5:
+                xi, yi = np.floor(x[order] + dx).astype(int), np.floor(y[order] + dy).astype(int)
+                ok = (xi >= 0) & (xi < W) & (yi >= 0) & (yi < H)
+                layer = np.full(H * W, np.inf)
+                layer[(yi * W + xi)[ok]] = z[order][ok]
+                depth = np.minimum(depth, layer)
+    k = keep[solid[keep]]
+    k = k[(x[k] >= 0) & (x[k] < W) & (y[k] >= 0) & (y[k] < H)]
+    c = np.maximum(np.abs(facing[k]), 0.15)
+    slack = 0.03 + 3 * z[k] / f * np.sqrt(1 - np.minimum(c, 1) ** 2) / c     # the surface's own slope across the 5 pixels
+    k = k[z[k] < depth[y[k].astype(int) * W + x[k].astype(int)] + slack]
+    k = k[np.argsort(-z[k])]
+    col = np.where((facing[k] > 0)[:, None], C[k, 0], C[k, 1]).clip(0, 1) ** lift
+    grey = col.mean(1, keepdims=True)
+    col = (grey + (col - grey) * vivid).clip(0, 1)
+    big = np.zeros((H * over * W * over, 3), np.float32)
+    r = int(np.ceil(radius * over))
+    dy, dx = np.mgrid[-r:r + 1, -r:r + 1]
+    disc = dx ** 2 + dy ** 2 <= (radius * over) ** 2
+    xi = np.floor(x[k] * over).astype(int)[:, None] + dx[disc]
+    yi = np.floor(y[k] * over).astype(int)[:, None] + dy[disc]
+    ok = (xi >= 0) & (xi < W * over) & (yi >= 0) & (yi < H * over)
+    big[(yi * W * over + xi)[ok]] = np.broadcast_to(col[:, None], (*xi.shape, 3))[ok]
+    return B.srgb(B.linear(big).reshape(H, over, W, over, 3).mean((1, 3)))      # dots keep their brightness when averaged
+
+
+# Vertices per row of the grid that each kind of part is made of, and which grid lines the sparse wireframe draws.
+GRID = {"Petal": (72, 4), "Sepal": (72, 4), "Putty": (130, 6), "Tube": (48, 6), "Stem": (40, 5), "Filament": (40, 2), "Anther": (40, 1)}
+LINE = {"Petal": (0.50, 0.58, 1.0), "Sepal": (0.45, 0.86, 0.30), "Putty": (0.20, 0.56, 0.58), "Tube": (0.90, 0.84, 0.40),
+        "Stem": (0.45, 0.86, 0.30), "Filament": (1.0, 0.62, 0.25), "Anther": (1.0, 0.55, 0.15)}
+
+
+def mesh_lines(pitch=0.004):
+    """Every nth line of the mesh grids (all of them on the anthers) as closely spaced points: position, normal,
+    colour of both sides, part name."""
+    P, N, C, K = [], [], [], []
+    for ob in specimen():
+        me, kind = ob.data, ob.name.split(" ")[0]
+        M = np.array(ob.matrix_parent_inverse @ ob.matrix_basis)
+        v = np.array([p.co for p in me.vertices]) @ M[:3, :3].T + M[:3, 3]
+        n = np.array([p.normal for p in me.vertices]) @ np.linalg.inv(M[:3, :3])
+        n /= np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-9)
+        e = np.array([p.vertices for p in me.edges])
+        if kind in GRID:
+            row, every = GRID[kind]
+            r, c, last_r, last_c = e // row, e % row, (len(v) - 1) // row, row - 1
+            on_r = (r[:, 0] == r[:, 1]) & ((r[:, 0] % every == 0) | (r[:, 0] == last_r))
+            on_c = (c[:, 0] == c[:, 1]) & ((c[:, 0] % every == 0) | (c[:, 0] == last_c) & (kind in ("Petal", "Sepal")))
+            e = e[on_r | on_c]
+        else:                                                    # the two assumed balls in the throat: 32 x 16 segments
+            d = v - v.mean(0)
+            d /= np.linalg.norm(d, axis=1, keepdims=True)
+            lat = np.round(np.arccos(d[:, 2].clip(-1, 1)) / np.pi * 16).astype(int)
+            lon = np.round(np.arctan2(d[:, 1], d[:, 0]) / np.pi * 16).astype(int)
+            e = e[((lat[e] % 4 == 0).all(1) & (lat[e[:, 0]] == lat[e[:, 1]])) | (lon[e] % 4 == 0).all(1)]
+        steps = np.ceil(np.linalg.norm(v[e[:, 0]] - v[e[:, 1]], axis=1) / pitch).astype(int).clip(1)
+        i = np.repeat(np.arange(len(e)), steps)
+        t = ((np.arange(len(i)) - np.repeat(np.cumsum(steps) - steps, steps)) / np.repeat(steps, steps))[:, None]
+        P.append(v[e[i, 0]] * (1 - t) + v[e[i, 1]] * t)
+        N.append(n[e[i, 0]] * (1 - t) + n[e[i, 1]] * t)
+        C.append(np.broadcast_to(np.array(LINE.get(kind, (0.55, 0.62, 0.35)), float), (len(i), 2, 3)))
+        K += [ob.name] * len(i)
+    return np.concatenate(P), np.concatenate(N), np.concatenate(C), np.array(K)
+
+
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--blend", default=os.path.join(HERE, "purple_flower.blend"))
@@ -137,12 +235,14 @@ def main():
     bpy.ops.wm.open_mainfile(filepath=os.path.abspath(a.blend))
     sc = bpy.context.scene
 
-    P, N, C, _ = sample(a.flower_points, a.putty_points)
+    P, N, C, part = sample(a.flower_points, a.putty_points)
+    dense = sample(130000, 110000)
+    keep = thin(dense[0], dense[3], lambda name: 0.05 if name == "Putty" else 0.028)
     tiles = []
     for th, el in VIEWS:
         B.pose(sc, th, el)
-        big = draw_cloud(sc, P, N, C, 2 * W, 2 * H, 2.6)
-        tiles.append(big.reshape(H, 2, W, 2, 3).mean((1, 3)))
+        # the dense points decide what is hidden, at half the size so that they still close the surface
+        tiles.append(draw_sparse(sc, *dense[:3], keep, W, H, 1.9, lift=0.8, one_sided=dense[3] == "Putty", over=2))
     Image.fromarray((np.concatenate(tiles, 1) * 255 + 0.5).clip(0, 255).astype(np.uint8)).save(
         os.path.join(a.out, "point_cloud.png"))
     rgb = (C[:, 0] * 255 + 0.5).clip(0, 255).astype(np.uint8)

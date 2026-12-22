@@ -60,8 +60,9 @@ one solid object: views from above are extrapolated only in what the camera coul
 
 ![Colour point cloud](images/point_cloud.png)
 
-*Made by `render_model_views.py`: 76,324 vertices and 74,817 faces; 104,990 surface points in
-[`point_cloud.ply`](point_cloud.ply), coloured by the paint without the lamps.*
+*Made by `render_model_views.py`: 76,324 vertices and 74,817 faces. The picture shows 23,323 evenly spaced points; [`point_cloud.ply`](point_cloud.ply)
+holds 104,990, coloured by the paint without the lamps. An earlier picture drew all points at random spacing, and the far side
+of the petals showed through the gaps as pale specks.*
 
 ## How it was made
 

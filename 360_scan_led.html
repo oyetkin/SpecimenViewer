@@ -73,14 +73,16 @@ function b64bytes(s) {
 // pictures next to the current view, the same view in the other layers, the current ring and two rings
 // above and below, the rest of the current layer, then the other layers.
 // A lossy WebP or JPEG holds its colour at half resolution (I420). Pictures stay in that form where the
-// browser can hand it over (ImageDecoder): 1.5 bytes a pixel instead of 4, with nothing lost.
+// browser can hand it over (ImageDecoder): 1.5 bytes a pixel instead of 4, with nothing lost. Lossless
+// pictures have no such form and take the full 4.
 const MOBILE = /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent) || (/Mac/.test(navigator.platform) && navigator.maxTouchPoints > 1);
 const HEADSET = /OculusBrowser|Quest/i.test(navigator.userAgent);
 const BUDGET = HEADSET ? 1000e6 : MOBILE ? 500e6 : (navigator.deviceMemory || 4) >= 8 ? 2400e6 : 1000e6;   // bytes
 const PARALLEL = 4;                      // pictures unpacked at the same time
-const PIXELS = Math.max(...S.layers.map(L => L.width * L.height));
-const ALL_PICTURES = S.layers.reduce((n, L) => n + L.hframes * L.vframes, 0);
-let maxPictures = 64;                    // set by startUnpacking
+const bytesOf = L => L.width * L.height * (L.i420 ? 1.5 : 4);       // one unpacked picture of a layer
+// The current ring and two above and below always have to fit, whatever their form.
+const budget = () => { const L = S.layers[focus.layer]; return Math.max(BUDGET, 1.08 * Math.min(5, L.vframes) * L.hframes * bytesOf(L)); };
+let held = 0;                            // bytes in the cache
 const cache = new Map();                 // key -> { w, h, buf (I420) } or { w, h, bmp }
 const spare = [];                        // buffers of dropped pictures, used again
 const peek = (layer, i) => cache.get(layer * KEY + i);
@@ -132,34 +134,42 @@ function setFocus(layer, h, v) {
   Object.assign(focus, { layer, h, v });
   replan();
 }
-function replan() { todo = plan(); planned = 0; unpackMore(); }
+function replan() { todo = plan(); planned = 0; unpackMore(); }        // planned = bytes
 function unpackMore() {
   clearTimeout(later);
   if (!todo || !sources) return;
-  for (let n = 0; unpacking < PARALLEL && planned < maxPictures; n++) {
+  const room = budget();
+  for (let n = 0; unpacking < PARALLEL && planned < room; n++) {
     if (n === 400) { later = setTimeout(unpackMore, 4); return; }   // in small bites, VR has 14 ms a frame
     const { value: k, done } = todo.next();
     if (done) { todo = { next: () => ({ done: true }) }; return; }
-    planned++;
     const l = Math.floor(k / KEY), i = k % KEY;
+    planned += bytesOf(S.layers[l]);
     if (cache.has(k) || !sources[l].ready(i)) continue;
     unpacking++;
     sources[l].get(i).finally(() => { unpacking--; unpackMore(); });
   }
 }
+const sizeOf = p => p.buf ? p.buf.length : p.w * p.h * 4;
+function drop(k) {
+  const p = cache.get(k);
+  held -= sizeOf(p);
+  if (p.bmp) p.bmp.close(); else if (spare.length < 64) spare.push(p.buf);
+  cache.delete(k);
+}
 function cachePut(k, p) {
-  if (cache.has(k)) release(cache.get(k));
+  if (cache.has(k)) drop(k);
   cache.set(k, p);
-  if (cache.size > maxPictures * 1.05) { // drop the farthest ones, never one that is planned
+  held += sizeOf(p);
+  const room = budget();
+  if (held > room * 1.05) {              // drop the farthest ones, never one that is planned
     const far = [...cache.keys()].map(q => [rank(q), q]).sort((a, b) => b[0] - a[0]);
-    for (const [, q] of far.slice(0, cache.size - maxPictures)) { release(cache.get(q)); cache.delete(q); }
+    for (const [, q] of far) { if (held <= room) break; drop(q); }
   }
 }
-function release(p) { if (p.bmp) p.bmp.close(); else if (spare.length < 64) spare.push(p.buf); }
 
-let i420 = false;                        // pictures are kept as I420
 async function unpack(bytes, L) {
-  if (i420) {
+  if (L.i420) {
     const dec = new ImageDecoder({ data: bytes, type: S.mime });
     try {
       const { image } = await dec.decode(), w = L.width, h = L.height;
@@ -168,8 +178,8 @@ async function unpack(bytes, L) {
           const cw = (w + 1) >> 1, ch = (h + 1) >> 1, size = w * h + 2 * cw * ch;
           const at = spare.findIndex(b => b.length === size), buf = at >= 0 ? spare.splice(at, 1)[0] : new Uint8Array(size);
           await image.copyTo(buf, { layout: [{ offset: 0, stride: w }, { offset: w * h, stride: cw }, { offset: w * h + cw * ch, stride: cw }] });
-          if (!S.color) S.color = image.colorSpace.toJSON();
-          return { w, h, buf };
+          L.color = L.color || image.colorSpace.toJSON();
+          return { w, h, buf, color: L.color };
         }
       } finally { image.close(); }
     } finally { dec.close(); }
@@ -178,21 +188,21 @@ async function unpack(bytes, L) {
 }
 function paint(p) {                      // draw a picture on the page's canvas
   if (p.bmp) { ctx.drawImage(p.bmp, 0, 0, canvas.width, canvas.height); return; }
-  const f = new VideoFrame(p.buf, { format: "I420", codedWidth: p.w, codedHeight: p.h, timestamp: 0, colorSpace: S.color });
+  const f = new VideoFrame(p.buf, { format: "I420", codedWidth: p.w, codedHeight: p.h, timestamp: 0, colorSpace: p.color });
   ctx.drawImage(f, 0, 0, canvas.width, canvas.height);
   f.close();
 }
-async function startUnpacking() {        // find out what this browser can do, then set the number of pictures to keep
-  if (S.codec !== "h264" && "ImageDecoder" in window && "VideoFrame" in window) {
+async function startUnpacking() {        // find out per layer which form this browser can keep
+  if (S.codec === "h264" || !("ImageDecoder" in window) || !("VideoFrame" in window)) return;
+  await Promise.all(S.layers.map(async L => {
     try {
-      const u = S.layers[0].rows ? await rowBytes(S.layers[0], 0) : b64bytes(S.layers[0].images[0]);
-      i420 = true;
-      const p = await unpack(u, S.layers[0]);
-      i420 = !!p.buf && S.color.matrix === "smpte170m";   // the colours the VR shader converts
-      if (i420) new VideoFrame(p.buf, { format: "I420", codedWidth: p.w, codedHeight: p.h, timestamp: 0, colorSpace: S.color }).close();
-    } catch (e) { i420 = false; }
-  }
-  maxPictures = Math.max(64, Math.min(ALL_PICTURES, Math.floor(BUDGET / (PIXELS * (i420 ? 1.5 : 4)))));
+      const u = L.rows ? await rowBytes(L, 0, false) : b64bytes(L.images[0]);
+      L.i420 = true;
+      const p = await unpack(u, L);
+      L.i420 = !!p.buf && p.color.matrix === "smpte170m";   // the colours the VR shader converts
+      if (L.i420) new VideoFrame(p.buf, { format: "I420", codedWidth: p.w, codedHeight: p.h, timestamp: 0, colorSpace: p.color }).close();
+    } catch (e) { L.i420 = false; }
+  }));
 }
 // The unpacked picture nearest to one that is not ready yet (same ring first), so that the view keeps
 // moving instead of standing still. `hs` are
@@ -222,16 +232,16 @@ function loadRow(L, r) {
   }).then(b => { rowData.set(url, b); replan(); return b; }).finally(() => rowLoading.delete(url)));
   return rowLoading.get(url);
 }
-async function rowBytes(L, i) {
+async function rowBytes(L, i, wholeRow = true) {
   const r = Math.floor(i / L.hframes), c = i % L.hframes, url = L.rows[r], size = L.sizes[r][c];
   if (!L.starts) L.starts = L.sizes.map(s => { let t = 0; return s.map(n => (t += n) - n); });
   const from = L.starts[r][c], cut = b => new Uint8Array(b, from, size);
   if (rowData.has(url)) return cut(rowData.get(url));
-  const whole = loadRow(L, r).then(cut);
-  const one = fetch(url, { headers: { Range: `bytes=${from}-${from + size - 1}` } })
+  const whole = () => loadRow(L, r).then(cut);
+  const one = () => fetch(url, { headers: { Range: `bytes=${from}-${from + size - 1}` } })
     .then(x => x.status === 206 ? x.arrayBuffer() : Promise.reject(new Error("no ranges")))
     .then(b => new Uint8Array(b));
-  return Promise.any([whole, one]);
+  return wholeRow ? Promise.any([whole(), one()]) : one().catch(whole);
 }
 function loadAllRows() {                 // current layer first, rings nearest to the view first
   const failed = new Map();
@@ -712,6 +722,7 @@ function vrUpload(t, p) {
   if (p.bmp) {
     gl.bindTexture(gl.TEXTURE_2D, t.y);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, p.bmp);
+    t.w = t.h = 0;                         // the texture's format is no longer I420's
     return;
   }
   const fresh = t.w !== p.w || t.h !== p.h;
