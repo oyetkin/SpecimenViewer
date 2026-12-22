@@ -31,4 +31,38 @@ python light_field/lf_build.py examples/360_render_purple_flower -out runs/rende
 
 ## Gaussian splat
 
-Training; it will be added here.
+**[Open the splat](https://oyetkin.github.io/SpecimenViewer/experiments/gaussian_splatting/viewer.html?scan=purple_flower_render)** (17 MB)
+
+![Blender renders above, splat below](images/splat.jpg)
+
+*Top: Blender renders at capture height, +30°, +60° and +90°. Bottom: the splat from the same cameras.*
+
+71,268 splats, 5,000 steps, 45 minutes on 4 CPU cores. The petals keep their shape and markings all the way to straight above.
+
+| | Trainer found | Used for the renders |
+|---|---|---|
+| Camera height angle | -6.59° | -6.60° |
+| Camera roll | -1.36° | -1.35° |
+| Pictures per turn | 259.18 | 259.14 |
+
+It scores 28.1 dB on capture-height renders left out of training. The [photo-only splat](https://oyetkin.github.io/SpecimenViewer/experiments/gaussian_splatting/viewer.html?scan=purple_flower)
+scores 32.1 dB, but on photographs, so the two numbers are not a like-for-like comparison. Spot check on the
+flower part of ring pictures it never saw, at full 420 x 560 size: 25.2 and 24.2 dB at +60° (two pictures), against 32.1 and 27.0 dB at
+capture height. It is clearly weaker from above, and most of that error is in the throat.
+
+What went wrong:
+
+- **The throat is a blur.** The stamens and the green centre seen from above run together (right-hand picture).
+  It was trained on pictures of 210 x 280 pixels, half the size of the renders.
+- **Fog and streaks over the clay at capture height.** The splats that paint the table for the views from above
+  are seen edge-on from the side.
+- **The backdrop is missing** at capture height; the comparison picture puts plain grey behind the splat.
+
+```bash
+python blender_model/rings_for_splats.py /tmp/rings /tmp/splat_rings --every 5   # ring pictures and their cameras
+cd gaussian_splatting
+python train.py ../examples/360_render_purple_flower -out /tmp/splat_r --reverse --per_turn 259.1374 --iters 5000 \
+    --extra_views /tmp/splat_rings --extra_prob 0.7 --extra_weight 1
+```
+
+Training log: [`splat_train_log.txt`](splat_train_log.txt).

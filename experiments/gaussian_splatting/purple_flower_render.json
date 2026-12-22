@@ -1,0 +1,27 @@
+{
+ "folder": "../examples/360_render_purple_flower",
+ "frames": 256,
+ "size": [
+  210,
+  280
+ ],
+ "iters": 5000,
+ "gaussians": 71268,
+ "per_turn_detected": 259.1374,
+ "per_turn_refined": 259.18148408179985,
+ "elev_deg": -6.588521282365244,
+ "tilt_deg": -1.3626346922485912,
+ "axis_x": 0.006141854450106621,
+ "test_psnr": 28.055102169513702,
+ "seconds": 2683.5700528621674,
+ "sharpness_weighting": true,
+ "reverse": true,
+ "holdout": 8,
+ "normalize_exposure": false,
+ "extra_views": "18 rings of Blender renders, 52 pictures each",
+ "extra_count": 936,
+ "extra_prob": 0.7,
+ "extra_weight": 1.0,
+ "extra_label": "ring",
+ "note": "made from Blender renders, not photographs"
+}
