@@ -13,6 +13,7 @@ import os
 import cv2
 import numpy as np
 from PIL import Image
+from scipy.ndimage import distance_transform_edt
 
 from surfaces import ScanView, evaluate
 
@@ -34,6 +35,29 @@ def fill(img, seen):
     out = out + (img * seen[..., None]).sum((0, 1)) / seen.sum() * (1 - have)[..., None]
     keep = np.clip(2 * cv2.GaussianBlur(seen, (0, 0), 3) - 1, 0, 1)[..., None]
     return img * keep + out * (1 - keep)
+
+
+def rim(mu, mv, start=0.06, ramp=0.06):
+    """1 on the blade of a petal, falling to 0 over its outer edge. The fitted outline runs
+    slightly past the real one there, so photos show backdrop or a highlight instead of petal."""
+    u = (np.arange(mu) + 0.5) / mu
+    edge = np.minimum(np.minimum(u, 1 - u)[:, None], 1 - (np.arange(mv) + 0.5)[None] / mv)
+    return np.clip((edge - start) / max(ramp, 1e-6), 0, 1).astype(np.float32)
+
+
+def extend(img, good, far):
+    """Continue the paint of the good texels straight outwards, softer with distance, until it
+    becomes the broad average `far` about 100 texels away."""
+    if good.mean() < 0.02:
+        return far
+    dist, (iy, ix) = distance_transform_edt(~good, return_indices=True)
+    near = img[iy, ix]
+    out = near
+    for s, d in ((2, 4), (6, 16), (14, 45)):
+        t = np.clip(dist / d, 0, 1)[..., None].astype(np.float32)
+        out = out * (1 - t) + cv2.GaussianBlur(near, (0, 0), s) * t
+    t = np.clip((dist - 40) / 60, 0, 1)[..., None].astype(np.float32)
+    return out * (1 - t) + far * t
 
 
 def main():
@@ -90,11 +114,21 @@ def main():
         for side in (0, 1):
             b = cv2.resize(base[side].transpose(1, 2, 0), (mv, mu), interpolation=cv2.INTER_CUBIC)
             w = acc[n][side, :, 3:]
-            b = fill(b, (w.reshape(mu, mv) > 1e-9).astype(np.float32))
+            photographed = (w.reshape(mu, mv) > 1e-9).astype(np.float32)
+            blade = rim(mu, mv) if sv.info[n]["kind"] == "petal" else np.ones((mu, mv), np.float32)
+            if sv.info[n]["kind"] == "petal":
+                good = photographed * (blade == 1)
+                if side == 1:       # the inside is blue: grey towards the edge is backdrop the fit let in
+                    grey = 1 - b.min(2) / np.maximum(b.max(2), 1) < 0.4
+                    good *= 1 - grey * (rim(mu, mv, 0.35, 0) == 0)
+                good = cv2.erode(good, np.ones((9, 9), np.uint8))
+                b = extend(b, good > 0, fill(b, good if good.mean() > 0.02 else photographed))
+            else:
+                b = fill(b, photographed)
             d = np.where(w > 1e-9, acc[n][side, :, :3] / np.maximum(w, 1e-12), 0).reshape(mu, mv, 3)
             seen = cv2.GaussianBlur((w.reshape(mu, mv) > 1e-9).astype(np.float32), (0, 0), 4)[..., None]
             print(f"{n:10s} {'inner' if side else 'outer'}: {(w > 1e-9).mean():.0%} of the surface photographed")
-            d = np.clip(d, -0.5, 0.5) * (0.4 if n == "putty" else 1.0) * np.clip(2 * seen - 1, 0, 1)
+            d = np.clip(d, -0.5, 0.5) * (0.4 if n == "putty" else 1.0) * np.clip(2 * seen - 1, 0, 1) * blade[..., None]
             tex.append(np.clip(b * np.exp(d), 0, 255).astype(np.uint8).transpose(2, 0, 1))
         out[n] = np.stack(tex)
     np.savez_compressed(a.out, **out)

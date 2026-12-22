@@ -65,7 +65,7 @@ def b64(data):
     return base64.b64encode(data).decode("ascii")
 
 
-def add_rings(args, rig, frames, alpha, files, plates):
+def add_rings(args, rig, frames, alpha, files, plates, aperture):
     """Append the pictures of the higher rings to the sweep. Each ring gets its own backdrop plate,
     because a camera that looks down sees another part of the surroundings."""
     number = {int(re.findall(r"\d+", os.path.basename(f))[-1]): k for k, f in enumerate(files)}
@@ -81,11 +81,11 @@ def add_rings(args, rig, frames, alpha, files, plates):
     for elev in sorted(found):
         items = sorted(found[elev])
         f = np.stack([np.asarray(Image.open(p).convert("RGB")) for _, p in items])
-        ap, plate = G.background_plate(f)
+        plate = G.background_plate(f)[1]
         groups.append(list(range(len(poses), len(poses) + len(items))))
         poses += [(k * rig.step, math.radians(elev)) for k, _ in items]
         all_f.append(f)
-        all_a.append(G.mattes(f, plate, ap))
+        all_a.append(G.mattes(f, plate, aperture))         # the eyepiece edge is the same on every ring
         plates.append((math.radians(elev), plate))
         log(f"ring +{elev} deg: {len(items)} pictures")
     return np.concatenate(all_f), np.concatenate(all_a), groups, plates, poses
@@ -145,7 +145,7 @@ def main():
     rings, plates = [], [(0.0, plate)]
     n_sweep = N
     if args.rings:
-        frames, alpha, rings, plates, rig.poses = add_rings(args, rig, frames, alpha, files, plates)
+        frames, alpha, rings, plates, rig.poses = add_rings(args, rig, frames, alpha, files, plates, aperture)
         N = len(frames)
         sil = alpha > 0.5
 

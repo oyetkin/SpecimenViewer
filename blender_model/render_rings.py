@@ -27,7 +27,7 @@ def main():
     p.add_argument("--out", required=True)
     p.add_argument("--frames", type=int, default=256, help="pictures in the scan")
     p.add_argument("--elevations", type=int, nargs="+", default=list(range(0, 91, 5)))
-    p.add_argument("--samples", type=int, default=8)
+    p.add_argument("--samples", type=int, default=6)
     p.add_argument("--threads", type=int, default=0)
     p.add_argument("--worker", default="0/1")
     a = p.parse_args()
@@ -37,6 +37,10 @@ def main():
     rig = json.loads(sc["rig"])
     step = 360 / rig["per_turn_refined"]
     sc.cycles.samples = a.samples
+    sc.cycles.use_light_tree = False        # two lamps are on: sampling both directly is 30% faster
+    for o in sc.objects:
+        if o.type == "LIGHT" and o.data.energy <= 0:
+            o.hide_render = True
     if a.threads:
         sc.render.threads_mode, sc.render.threads = "FIXED", a.threads
     mask = B.mask_array(rig["size"])

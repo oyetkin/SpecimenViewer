@@ -5,6 +5,8 @@
 
 Writes e<row>_a<col>.jpg plus manifest.json for ../synthetic_views/viewer.js. Finished pictures
 are skipped, so an interrupted run can simply be started again.
+
+    python render_grid.py --out wide --from_rings /tmp/rings       takes them from render_rings.py instead
 """
 import argparse
 import json
@@ -30,6 +32,7 @@ def main():
     p.add_argument("--threads", type=int, default=0)
     p.add_argument("--quality", type=int, default=88)
     p.add_argument("--worker", default="0/1")
+    p.add_argument("--from_rings", help="folder written by render_rings.py: save its pictures instead of rendering")
     a = p.parse_args()
     os.makedirs(a.out, exist_ok=True)
     bpy.ops.wm.open_mainfile(filepath=os.path.abspath(a.blend))
@@ -48,6 +51,10 @@ def main():
     for r, c in jobs[i::n]:
         path = os.path.join(a.out, f"e{r:02d}_a{c:03d}.jpg")
         if os.path.exists(path):
+            continue
+        if a.from_rings:
+            name = f"Frame{int(a.elevations[r]):03d}_{rig['frames'] - cols[c]:03d}.png"
+            Image.open(os.path.join(a.from_rings, name)).save(path, "JPEG", quality=a.quality)
             continue
         B.pose(sc, cols[c] * step, a.elevations[r])
         im = B.srgb(B.render_array(sc, f"/tmp/_grid_{i}.exr")) * mask
