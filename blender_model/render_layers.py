@@ -123,7 +123,7 @@ def main():
         save(path, big.reshape(H, 2, W, 2, 3).mean((1, 3)))
     wire_scene(sc, a.thickness, a.samples)
     for path in todo("wireframe"):
-        save(path, B.srgb(B.render_array(sc, f"/tmp/_layer_{i}.exr")))
+        save(path, B.srgb(B.render_array(sc, f"/tmp/_layer_{os.getpid()}.exr")))
 
 
 if __name__ == "__main__":

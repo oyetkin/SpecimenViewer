@@ -56,7 +56,7 @@ def main():
         if os.path.exists(path):
             continue
         B.pose(sc, k * step, float(e))
-        im = B.srgb(B.render_array(sc, f"/tmp/_ring_{i}.exr")) * mask
+        im = B.srgb(B.render_array(sc, f"/tmp/_ring_{os.getpid()}.exr")) * mask
         Image.fromarray((im * 255 + 0.5).astype(np.uint8)).save(path + ".tmp", "PNG")
         os.replace(path + ".tmp", path)
 

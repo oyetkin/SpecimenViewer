@@ -57,7 +57,7 @@ def main():
             Image.open(os.path.join(a.from_rings, name)).save(path, "JPEG", quality=a.quality)
             continue
         B.pose(sc, cols[c] * step, a.elevations[r])
-        im = B.srgb(B.render_array(sc, f"/tmp/_grid_{i}.exr")) * mask
+        im = B.srgb(B.render_array(sc, f"/tmp/_grid_{os.getpid()}.exr")) * mask
         Image.fromarray((im * 255 + 0.5).astype(np.uint8)).save(path + ".tmp", "JPEG", quality=a.quality)
         os.replace(path + ".tmp", path)
     if i == 0:
