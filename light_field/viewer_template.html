@@ -40,7 +40,7 @@
 "use strict";
 const LF = /*__LF_DATA__*/null;
 
-const K = 4;                 // photos blended per pixel
+const K = 4;                 // nearest photos to choose from; each pixel shows exactly one of them
 const CACHE = 48;            // frame textures kept on the GPU
 const rig = LF.rig;
 const W = rig.W, H = rig.H, N = LF.frames.length;
@@ -104,11 +104,12 @@ uniform mat3 uSR[${K}]; uniform vec3 uSC[${K}]; uniform float uSV[${K}];
 uniform sampler2D uCol0, uCol1, uCol2, uCol3, uDep0, uDep1, uDep2, uDep3;
 uniform vec3 uT; uniform vec4 uSK; uniform vec2 uNF;
 uniform int uProxy;
-vec4 tap(int i, sampler2D col, sampler2D dep, vec3 dn, inout float wsum) {
-  if (uSV[i] < 0.5) return vec4(0.0);
+// Keeps the photo with the smallest ray angle that sees this point: no mixing between photos.
+void tap(int i, sampler2D col, sampler2D dep, vec3 dn, inout float best, inout vec4 acc) {
+  if (uSV[i] < 0.5) return;
   vec3 pc = uSR[i] * vX + uT;
   vec2 uv = vec2(uSK.x * pc.x / pc.z + 0.5 * uSK.z, uSK.y * pc.y / pc.z + 0.5 * uSK.w) / uSK.zw;
-  if (uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0) return vec4(0.0);
+  if (uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0) return;
   float A = (uNF.y + uNF.x) / (uNF.y - uNF.x), B = -2.0 * uNF.y * uNF.x / (uNF.y - uNF.x);
   float d = 0.5 * (A + B / pc.z) + 0.5;
   float ds = texture(dep, vec2(uv.x, 1.0 - uv.y)).r;
@@ -118,9 +119,11 @@ vec4 tap(int i, sampler2D col, sampler2D dep, vec3 dn, inout float wsum) {
   vec3 di = normalize(vX - uSC[i]);
   float ang = acos(clamp(dot(dn, di), -1.0, 1.0));
   float w = vis / (ang * ang + 1e-6);
-  wsum += w;
   vec4 c = texture(col, uv);
-  return w * vec4(c.rgb * c.a, c.a);
+  // backdrop in a photo taken from almost the same direction is real empty space; from further
+  // round it only means the proxy is a little off there, so let another photo decide
+  if (c.a < 0.5 && ang > 0.12) return;
+  if (w > best) { best = w; acc = vec4(c.rgb * c.a, c.a); }
 }
 void main() {
   vec3 dn = normalize(vX - uCn);
@@ -130,15 +133,16 @@ void main() {
     o = vec4(vec3(0.85, 0.8, 0.7) * l, 1.0); return;
   }
   float ws = 0.0;
-  vec4 acc = tap(0, uCol0, uDep0, dn, ws) + tap(1, uCol1, uDep1, dn, ws) + tap(2, uCol2, uDep2, dn, ws) + tap(3, uCol3, uDep3, dn, ws);
-  if (uProxy == 2) { o = ws <= 0.0 ? vec4(1,0,0,1) : vec4(0.0, acc.a / ws, 0.0, 1.0); return; }
+  vec4 acc = vec4(0.0);
+  tap(0, uCol0, uDep0, dn, ws, acc); tap(1, uCol1, uDep1, dn, ws, acc);
+  tap(2, uCol2, uDep2, dn, ws, acc); tap(3, uCol3, uDep3, dn, ws, acc);
+  if (uProxy == 2) { o = ws <= 0.0 ? vec4(1,0,0,1) : vec4(0.0, acc.a, 0.0, 1.0); return; }
   // No nearby photo sees this point (it faces up or away from the cameras at this turn angle):
   // fall back to the colour baked from whichever frames saw it, or, if none did (vCol.a = 0),
   // diffused from the surroundings.
-  const float WF = 0.5;
   vec4 fb = vec4(vCol.rgb, 1.0);
   if (uMark == 1) fb.rgb = mix(fb.rgb, vCol.a > 0.5 ? vec3(1.0, 0.75, 0.0) : vec3(1.0, 0.0, 0.4), 0.55);
-  o = (acc + WF * fb) / (ws + WF);       // premultiplied colour, alpha from the photos' mattes
+  o = ws > 0.0 ? acc : fb;       // premultiplied colour, alpha from the photos' mattes
 }`);
 
 const plateProg = prog(`#version 300 es
@@ -166,7 +170,7 @@ function makeTex(w, h, internal, format, type, filter) {
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
   return t;
 }
-// one shadow map per blended photo
+// one shadow map per candidate photo
 const depthTex = [], depthFbo = [];
 for (let i = 0; i < K; i++) {
   depthTex.push(makeTex(W, H, gl.DEPTH_COMPONENT24, gl.DEPTH_COMPONENT, gl.UNSIGNED_INT, gl.NEAREST));
@@ -331,7 +335,7 @@ window.addEventListener("keydown", e => {
   resize();
 })();
 
-// scripted rendering (used by render_views.py): resolves once every blended photo is loaded
+// scripted rendering (used by render_views.py): resolves once every candidate photo is loaded
 window.lfRender = async function (azDeg, elDeg, zoom = 1, proxy = 0, mark = 0) {
   view.mark = !!mark;
   if (!window.lfNative) { window.lfNative = true; canvas.width = W; canvas.height = H; }

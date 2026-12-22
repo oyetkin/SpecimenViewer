@@ -31,6 +31,7 @@ from splat_core import rasterize_cpu, ssim                      # noqa: E402
 import turntable as tt                                          # noqa: E402
 from surfaces import patch_basis, tube_cp, unit                 # noqa: E402
 
+RIM = 0.12                      # share of a leaf's width and length that borrows its paint from further in
 U = 0.1                         # landmark numbers below are in tenths of a rig unit
 THROAT = np.array([-0.7, 0.5, 0.0])
 BASE = np.array([1.1, 4.2, 1.0])
@@ -141,6 +142,19 @@ class Model(torch.nn.Module):
         pv = torch.einsum("abi,ibk->abk", bu, cv) + torch.einsum("abi,ibk->abk", su, c)
         return p, pu, pv
 
+    def paint(self, n):
+        """Paint map with the rim of every petal and sepal copied from the paint a little further in.
+        Otherwise a petal that is too large hides its surplus rim by painting it in the backdrop's
+        grey, which from above looks like a thick translucent edge. Copied paint clashes with the
+        backdrop instead, so the photo error pulls the edge in to the real outline."""
+        t = self.tex[n]
+        if self.kind[n] not in ("petal", "sepal"):
+            return t
+        mu, mv = t.shape[-2:]
+        iu = torch.arange(mu).clamp(round(RIM * mu), mu - 1 - round(RIM * mu))
+        iv = torch.arange(mv).clamp(max=mv - 1 - round(RIM * mv))
+        return t[:, :, iu][:, :, :, iv]
+
     def shade(self, part, n):
         """Irradiance as order-2 spherical harmonics of the camera-frame normal (softplus): one light
         per kind of part plus a small correction per part for the shadows its neighbours cast."""
@@ -162,7 +176,7 @@ class Model(torch.nn.Module):
             nc = nrm @ Wm.T
             outward = (nc * X).sum(1) < 0                                   # outer side faces the camera
             nc = torch.where(outward[:, None], nc, -nc)
-            tex = torch.sigmoid(self.tex[n]).flatten(2)                     # [side, 3, m]; side 0 = outer
+            tex = torch.sigmoid(self.paint(n)).flatten(2)                     # [side, 3, m]; side 0 = outer
             col = torch.where(outward[None], tex[0], tex[1]).T
             C.append(col * self.shade(n, nc)[:, None])
             a, b = pu * (0.55 / mu), pv * (0.55 / mv)
@@ -257,6 +271,7 @@ def main():
     p.add_argument("--sdf", default=os.path.join(HERE, "../sdf_mesh/results/purple_flower"))
     p.add_argument("--out", default=os.path.join(HERE, "fit/purple_flower.npz"))
     p.add_argument("--stages", default="4:300:28,2:900:44,1:500:88", help="downscale:steps:samples per patch side")
+    p.add_argument("--init", help="continue from an earlier fit (.npz)")
     p.add_argument("--holdout", type=int, default=8)
     p.add_argument("--prior", type=float, default=0.02)
     p.add_argument("--preview", default="/tmp/fit")
@@ -279,6 +294,21 @@ def main():
     core = np.stack([cv2.erode(m.astype(np.uint8), np.ones((7, 7), np.uint8)) for m in sil])
     sharp = tt.sharpness_weights(frames)
     model = Model(make_parts(os.path.join(a.sdf, "mesh.ply")), 28)
+    if a.init:
+        old = dict(np.load(a.init))
+        r = json.loads(str(old["rig"]))
+        rig.axis_x.data.fill_(r["axis_x"])
+        rig.tilt.data.fill_(math.radians(r["tilt_deg"]))
+        rig.elev.data.fill_(math.radians(r["elev_deg"]))
+        rig.log_step.data.fill_(math.log(2 * math.pi / r["per_turn_refined"]))
+        for n in model.names:
+            model.cp[n].data = torch.tensor(old[f"{n}/cp"])
+            model.cp0[n] = model.cp[n].detach().clone()
+            t = torch.logit(torch.tensor(old[f"{n}/albedo"]).float().div(255).clamp(0.01, 0.99))
+            model.tex[n] = torch.nn.Parameter(t)
+        for k in model.kinds:
+            model.light[k].data = torch.tensor(old[f"light/{k}"])
+        model.set_res(28)
     train = [k for k in range(N) if k % a.holdout]
     test = [k for k in range(N) if k % a.holdout == 0]
     small = lambda x, d: x if d == 1 else F.avg_pool2d(x, d)
@@ -342,7 +372,7 @@ def main():
         "reverse": True, "heldout_psnr": psnr}))}
     for n in model.names:
         out[f"{n}/cp"] = model.cp[n].detach().numpy()
-        out[f"{n}/albedo"] = (torch.sigmoid(model.tex[n]).detach().numpy() * 255 + 0.5).astype(np.uint8)
+        out[f"{n}/albedo"] = (torch.sigmoid(model.paint(n)).detach().numpy() * 255 + 0.5).astype(np.uint8)
         out[f"{n}/info"] = np.array(json.dumps({"kind": model.kind[n], "periodic": model.periodic[n], "flip": model.flip[n]}))
     for k in model.kinds:
         out[f"light/{k}"] = model.light[k].detach().numpy()

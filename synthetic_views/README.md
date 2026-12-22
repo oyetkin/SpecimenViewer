@@ -17,9 +17,8 @@ horizontal). Everything above roughly +40 deg is SEVA's guess: nothing up there 
 the head-tracking viewer press *Head tracking*, allow the camera, and move your head up and
 down; the row follows your head (your current position = middle row, *Re-centre head* resets
 it, the slider sets how far you move for the full range). Face detection runs in the browser
-(MediaPipe BlazeFace); no video leaves your machine. Both viewers cross-fade between the nearest stored pictures while you
-drag or move your head, then settle on the nearest real one; add `?blend=0` to the URL to see
-the raw steps.
+(MediaPipe BlazeFace); no video leaves your machine. Both viewers show
+one stored picture at a time and never mix two.
 
 ## How the synthetic views are made
 

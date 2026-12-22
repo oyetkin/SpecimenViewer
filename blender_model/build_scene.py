@@ -394,7 +394,7 @@ def build(fit_path, plate_path, frames, gains=None):
                                                      [0.76, 0.75, 0.58]).reshape(1, 3, 1, 1)
             g = np.ones((1, 3, 1, 1))
         alb = srgb(np.clip(linear(alb / 255) * g, 0, 0.9))
-        dens = {"petal": (56, 72), "sepal": (56, 72), "putty": (360, 200), "tube": (64, 48)}.get(k, (24, 40))
+        dens = {"petal": (56, 72), "sepal": (56, 72), "putty": (240, 130), "tube": (64, 48)}.get(k, (24, 40))
         me = patch_mesh(n.replace("_", " ").capitalize(), cp, info["periodic"], info["flip"], scale, *dens)
         add(sc, me, tb, two_sided_material(me.name, alb, k), groups["Mount" if k == "putty" else "Flower"])
     rng = np.random.default_rng(1)

@@ -26,36 +26,17 @@ export async function startViewer({ manifest, headTracking = false }) {
     }
   }
   let row = 0, col = 0, fcol = 0, frow = 0, headRow = null;
-  // Cross-fade: the view is a bilinear blend of the 4 nearest stored pictures, so dragging or
-  // moving the head glides between them instead of snapping (hides small seams between SEVA
-  // batches). ?blend=0 in the URL shows the raw nearest picture instead.
-  const blend = new URLSearchParams(location.search).get("blend") !== "0";
+  // Only stored pictures are shown, never a mix of two: the view snaps to the nearest one.
   const ctx = img.getContext("2d");
-  const tmp = document.createElement("canvas"), tctx = tmp.getContext("2d");
   const ok = im => im.complete && im.naturalWidth;
   const wrapC = c => m.wrap === false ? Math.max(0, Math.min(C - 1, c)) : ((c % C) + C) % C;
-  function blendRow(g, r, c0, c1, fx) {
-    const a = cache[r][c0], b = cache[r][c1];
-    if (!ok(a)) return false;
-    g.globalAlpha = 1; g.drawImage(a, 0, 0, img.width, img.height);
-    if (fx > 0.004 && ok(b)) { g.globalAlpha = fx; g.drawImage(b, 0, 0, img.width, img.height); }
-    g.globalAlpha = 1;
-    return true;
-  }
   function show() {
-    const rf = Math.max(0, Math.min(R - 1, headRow ?? frow));
-    const cf = m.wrap === false ? Math.max(0, Math.min(C - 1, fcol)) : fcol;
-    row = Math.round(rf); col = wrapC(Math.round(cf));
-    const first = cache[0][0];
-    if (ok(first) && img.width !== first.naturalWidth) { img.width = tmp.width = first.naturalWidth; img.height = tmp.height = first.naturalHeight; }
-    if (blend) {
-      const r0 = Math.floor(rf), r1 = Math.min(R - 1, r0 + 1), fy = rf - r0;
-      const c0i = Math.floor(cf), fx = cf - c0i, c0 = wrapC(c0i), c1 = wrapC(c0i + 1);
-      if (blendRow(ctx, r0, c0, c1, fx) && fy > 0.004 && blendRow(tctx, r1, c0, c1, fx)) {
-        ctx.globalAlpha = fy; ctx.drawImage(tmp, 0, 0); ctx.globalAlpha = 1;
-      }
-    } else if (ok(cache[row][col])) {
-      ctx.drawImage(cache[row][col], 0, 0, img.width, img.height);
+    row = Math.round(Math.max(0, Math.min(R - 1, headRow ?? frow)));
+    col = wrapC(Math.round(fcol));
+    const im = cache[row][col];
+    if (ok(im)) {
+      if (img.width !== im.naturalWidth) { img.width = im.naturalWidth; img.height = im.naturalHeight; }
+      ctx.drawImage(im, 0, 0, img.width, img.height);
     }
     const e = m.rows[row], a = m.cols[col];
     info.textContent = `elevation ${e >= 0 ? "+" : ""}${e.toFixed(1)}°  ·  angle ${a.toFixed(1)}°  ·  ` +
@@ -73,7 +54,7 @@ export async function startViewer({ manifest, headTracking = false }) {
     if (m.wrap === false) fcol = Math.max(0, Math.min(C - 1, fcol));
     show();
   });
-  img.addEventListener("pointerup", () => { drag = null; });
+  img.addEventListener("pointerup", () => { drag = null; fcol = Math.round(fcol); frow = Math.round(frow); });
   addEventListener("keydown", e => {
     if (e.key === "ArrowLeft") fcol -= 1; else if (e.key === "ArrowRight") fcol += 1;
     else if (e.key === "ArrowUp") frow = Math.min(R - 1, frow + 1); else if (e.key === "ArrowDown") frow = Math.max(0, frow - 1);
@@ -81,15 +62,6 @@ export async function startViewer({ manifest, headTracking = false }) {
     if (m.wrap === false) fcol = Math.max(0, Math.min(C - 1, fcol));
     show();
   });
-  img.addEventListener("pointerup", () => { if (blend) settle(); });
-  // after a drag, ease to the nearest stored picture so a still view is never a blend
-  function settle() {
-    if (drag) return;
-    const tc = Math.round(fcol), tr = Math.round(frow);
-    fcol += (tc - fcol) * 0.25; frow += (tr - frow) * 0.25;
-    if (Math.abs(tc - fcol) < 0.01 && Math.abs(tr - frow) < 0.01) { fcol = tc; frow = tr; show(); return; }
-    show(); requestAnimationFrame(settle);
-  }
   show();
   if (headTracking) setupHeadTracking(R, v => { headRow = v; show(); });
 }

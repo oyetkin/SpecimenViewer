@@ -20,7 +20,7 @@ self-contained file (about 8 MB for 256 frames at 420x560).
 ## How it works
 
 This is an *unstructured light field* (Buehler et al. 2001, "Unstructured Lumigraph
-Rendering"), not a neural network: every pixel on screen is a blend of real photo pixels, so
+Rendering"), not a neural network: every pixel on screen comes from one real photo, so
 at and near the capture height the detail is the photos' own.
 
 1. **Backdrop plate and mattes.** The camera never moves, so the backdrop, vignette and lens
@@ -38,9 +38,10 @@ at and near the capture height the detail is the photos' own.
    concavities silhouettes cannot see. Marching cubes and decimation give an 80k-triangle mesh.
 4. **Rendering (WebGL 2).** For the current angle the four nearest captured frames are picked.
    The proxy is rendered into a shadow map from each of them for visibility, then from the new
-   viewpoint; each pixel's surface point is looked up in the frames that see it, weighted by
-   the angle between the new ray and each photo's ray, and composited over the backdrop plate
-   with the photos' own mattes as alpha.
+   viewpoint; each pixel's surface point is taken from the one frame that sees it from the
+   closest direction and composited over the backdrop plate with that photo's own matte as
+   alpha. Photos are not mixed (they were until 2026-12-22, and the stills below date from then),
+   so nothing is blurred, but the picture steps from photo to photo as it turns.
 5. **Surfaces no nearby photo saw.** Looking from above, much of what is visible (tops of
    petals, the inside of the cup) faces away from the four nearest frames. There the renderer
    uses a colour baked per vertex from whichever frames saw that surface, and for surfaces no
