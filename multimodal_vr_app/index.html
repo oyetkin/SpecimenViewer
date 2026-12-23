@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Purple flower: pictures and live 3D</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #17171a; color: #eee; font: 14px/1.3 system-ui, -apple-system, "Segoe UI", sans-serif; overflow: hidden; }
+  #view { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; cursor: grab; user-select: none; -webkit-user-select: none; }
+  #view.dragging { cursor: grabbing; }
+  #side { position: fixed; top: 10px; right: 10px; display: flex; flex-direction: column; gap: 6px; }
+  button { font: inherit; color: #eee; background: rgba(60,60,60,.55); border: 1px solid #777; border-radius: 6px; padding: 7px 12px; text-align: left; cursor: pointer; }
+  button.on { border: 1px solid #e33; box-shadow: 0 0 0 1px #e33; background: rgba(160,20,20,.35); }
+  button:focus-visible, a:focus-visible { outline: 2px solid #7ab8ff; outline-offset: 2px; }
+  #modes { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-bottom: 8px; }
+  #modes button { text-align: center; }
+  #nav { position: fixed; top: 10px; left: 10px; display: flex; flex-wrap: wrap; gap: 6px; max-width: 45%; }
+  #nav a { color: #ddd; text-decoration: none; background: rgba(60,60,60,.55); border: 1px solid #666; border-radius: 6px; padding: 6px 10px; font-size: 13px; }
+  #hud { position: fixed; left: 10px; bottom: 10px; font: 12px ui-monospace, Menlo, Consolas, monospace; color: #bbb; background: rgba(0,0,0,.45); padding: 4px 8px; border-radius: 4px; pointer-events: none; max-width: 70%; }
+  #vr { position: fixed; right: 10px; bottom: 10px; display: none; font: 600 16px system-ui, sans-serif; color: #fff; background: #2a6df4; border: 0; border-radius: 8px; padding: 12px 20px; }
+  #msg { position: fixed; left: 50%; top: 50%; transform: translate(-50%,-50%); max-width: 80%; text-align: center; color: #ccc; }
+</style>
+</head>
+<body>
+<canvas id="view"></canvas>
+<div id="side"><div id="modes"><button id="live">Live 3D</button><button id="pics">Pictures</button></div></div>
+<nav id="nav"><a href="../index.html">Four layers</a><a href="../360_scan_purple_flower.html">Purple flower scan</a></nav>
+<div id="hud"></div>
+<div id="msg">Loading…</div>
+<button id="vr">Enter VR</button>
+<script type="module" src="app.js"></script>
+</body>
+</html>

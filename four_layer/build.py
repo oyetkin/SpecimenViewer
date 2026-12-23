@@ -19,7 +19,7 @@ ROOT = os.path.dirname(HERE)
 INF = ("MIN_VERT_FRAME,0\nMAX_VERT_FRAME,95\nMIN_HORIZ_FRAME,1\n"
        "HORIZ_FRAME_INCREMENT,1\nVERT_FRAME_INCREMENT,5\nMAX_HORIZ_FRAME,257\n")
 PER_TURN = "259.1374"            # frames in a full turn, from the fitted rig
-PAGES = [("Four layers", "index.html"), ("Seedling", "360_scan_seedling.html"),
+PAGES = [("Four layers", "index.html"), ("Pictures + live 3D", "multimodal_vr_app/"), ("Seedling", "360_scan_seedling.html"),
          ("Purple flower", "360_scan_purple_flower.html"), ("White flower", "360_scan_white_flower.html"),
          ("Flower bud", "360_scan_flower_bud.html"), ("LED", "360_scan_led.html")]
 

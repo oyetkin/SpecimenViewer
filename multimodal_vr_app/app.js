@@ -1,0 +1,324 @@
+// The purple flower in four layers, each as pictures (every scan step, on 19 heights) and as a live 3D object.
+import { Gpu, M4, specimenMatrix } from "./gpu.js";
+import { startVR } from "./vr.js";
+
+const $ = id => document.getElementById(id);
+const canvas = $("view"), query = new URLSearchParams(location.search);
+export const NAMES = ["Real scan", "Blender render", "Wireframe", "Point cloud"];
+export const LIVE_NAMES = ["Splat of the scan", "Model", "Wireframe", "Point cloud"];
+
+// ---- what is on show. angle: the scan's turntable angle in degrees; elev: degrees above the scan camera.
+export const state = { layer: 1, live: true, angle: 178, elev: 0, zoom: 1, dirty: true, xr: null, headElev: 0 };   // headElev: added by the head's height in VR
+const LOW = -15, HIGH = 90;              // how far the live flower tilts; the pictures have 0 to 90
+let glide = null;                        // { layer, live, elev }: on the way to a height that the wanted pictures have
+export let S = null, STEP = 1, gpu = null, L = null;
+const mod = (a, n) => ((a % n) + n) % n;
+export const changed = () => { state.dirty = true; };
+
+export function turnBy(deg) { state.angle = mod(state.angle + deg, 360); changed(); }
+export function tiltTo(e) {
+  glide = null;
+  state.elev = Math.max(state.live ? LOW : 0, Math.min(HIGH, e));
+  if (!state.live && S && S.layers[state.layer].vframes === 1) state.elev = 0;
+  changed();
+}
+/** Show a layer as pictures or live. If its pictures lack the current height, go there first, then switch. */
+export function show(layer, live = state.live) {
+  const goal = live ? state.elev : S && S.layers[layer].vframes === 1 ? 0 : Math.max(0, Math.min(HIGH, state.elev));
+  glide = Math.abs(goal - state.elev) > 0.5 ? { layer, live, elev: goal } : null;
+  if (!glide) Object.assign(state, { layer, live, elev: goal });
+  mark(); changed(); plan();
+}
+function stepGlide(dt) {
+  if (!glide) return;
+  const d = glide.elev - state.elev, most = 120 * dt;
+  state.elev += Math.max(-most, Math.min(most, d));
+  if (Math.abs(d) <= most) { const g = glide; glide = null; Object.assign(state, g); mark(); plan(); }
+  changed();
+}
+export const wanted = () => glide || state;
+
+// ---- pictures: columns are scan steps, rows are heights
+export const stepCount = () => S.hAngles.length;
+export function column(angle) {          // the photograph nearest to an angle (the scan stops a few steps short of a turn)
+  const n = stepCount(), turn = 360 / STEP;
+  let c = Math.round(mod(angle, 360) / STEP);
+  if (c >= n) c = turn - c < c - (n - 1) ? 0 : n - 1;
+  return c;
+}
+export function rowOf(layer, elev) {
+  const v = S.layers[layer].vAngles;
+  return v.reduce((b, a, i) => Math.abs(a - elev) < Math.abs(v[b] - elev) ? i : b, 0);
+}
+
+// Every ring is one job: fetch the file, unpack it in a worker, put its pictures on the graphics chip. All rings are
+// loaded at launch, nearest first, and stay there; only where the memory budget is smaller do far rings make room.
+const UA = navigator.userAgent, HEADSET = /OculusBrowser|Quest/i.test(UA);
+const PHONE = !HEADSET && (/Android|iPhone|iPad|Mobile/i.test(UA) || (/Mac/.test(navigator.platform) && navigator.maxTouchPoints > 1));
+const CRASHES = (() => {                 // how often this tab has died with the page open: each time, half the memory
+  try {
+    const s = sessionStorage, open = "multimodal-open", count = "multimodal-crashes";
+    const n = (+s.getItem(count) || 0) + (s.getItem(open) ? 1 : 0), set = on => on ? s.setItem(open, "1") : s.removeItem(open);
+    s.setItem(count, n); set(true);
+    addEventListener("pagehide", () => set(false)); addEventListener("pageshow", () => set(true));
+    document.addEventListener("visibilitychange", () => set(!document.hidden || !!state.xr));
+    return Math.min(n, 3);
+  } catch (e) { return 0; }
+})();
+const BUDGET = (+query.get("mb") || (HEADSET ? 1500 : PHONE ? 160 : (navigator.deviceMemory || 4) >= 8 ? 2600 : 1000)) * 1e6 / 2 ** CRASHES;
+const WORKERS = PHONE ? 2 : 4, DOWNLOADS = PHONE ? 1 : 3;
+const rings = [], workers = [], uploads = [];
+let settled = false;
+
+function setupRings() {
+  S.layers.forEach((Y, l) => {
+    const block = Y.kind === "ktx2", fmt = block ? gpu.blockFormat(Y.block, S.width, S.height) : null;
+    if (!block) Y.paletteTex = gpu.paletteTexture(Y.palette);
+    Y.rows.forEach((url, r) => rings.push({ l, r, url, fmt, Y, id: rings.length, state: "idle", tries: 0, store: null, got: 0,
+      guess: block ? fmt.bytes * Y.hframes : Y.tileBytes }));
+  });
+  for (let i = 0; i < WORKERS; i++) {
+    const w = new Worker("pictures.js");
+    w.load = 0;
+    w.onmessage = e => fromWorker(w, e.data);
+    workers.push(w);
+  }
+}
+function cost(q) {                       // smaller = loaded earlier, dropped later
+  const w = wanted(), d = Math.abs(q.r - rowOf(q.l, state.elev + state.headElev));
+  if (q.l === w.layer) return d <= 2 ? d : 10 + d;
+  return d === 0 ? 0.5 + q.l / 10 : 100 + d + q.l / 10;
+}
+export function plan() {
+  if (!S || (PHONE && wanted().live)) return;
+  const order = rings.map(q => [cost(q), q]).sort((a, b) => a[0] - b[0]).map(x => x[1]);
+  let room = BUDGET;
+  const keep = new Set();
+  for (const q of order) { room -= q.state === "ready" ? q.store.bytes : q.guess; if (room < 0 && keep.size) break; keep.add(q); }
+  let waiting = 0, busy = rings.filter(q => q.state === "fetching" || q.state === "unpacking").length;
+  for (const q of order) if (keep.has(q)) {
+    if (q.state === "idle" && q.tries < 4) { if (busy < DOWNLOADS + 1) { busy++; load(q); } else waiting++; }
+  }
+  for (const q of order) if (!keep.has(q)) drop(q);
+  settled = !waiting && !busy;
+}
+function drop(q) {
+  if (q.state === "idle" || q.state === "fetching") return;
+  if (q.worker) { q.worker.postMessage({ id: q.id, stop: true }); }
+  if (q.store) gpu.dropStore(q.store);
+  q.run++;
+  Object.assign(q, { store: null, got: 0, state: "idle" });
+}
+async function load(q) {
+  q.state = "fetching"; q.run = (q.run || 0) + 1;
+  const run = q.run;
+  try {
+    const res = await fetch(q.url);
+    if (!res.ok) throw new Error(`${q.url}: ${res.status}`);
+    const bytes = await res.arrayBuffer();
+    if (q.run !== run) return;
+    const { Y } = q, w = workers.reduce((a, b) => b.load < a.load ? b : a);
+    w.load++; q.worker = w; q.state = "unpacking";
+    q.store = q.fmt ? gpu.blockStore(q.fmt, S.width, S.height, Y.hframes) : gpu.tileStore(Y.paletteTex, S.width, S.height, Y.hframes);
+    w.postMessage({ id: q.id, kind: Y.kind, bytes, count: Y.hframes, from: column(state.angle), credit: 24, layer: q.l,
+      format: q.fmt && q.fmt.id, sizes: Y.sizes && Y.sizes[q.r], palette: Y.palette, width: S.width, height: S.height }, [bytes]);
+  } catch (e) {
+    console.warn(e); q.tries++;
+    setTimeout(() => { q.state = "idle"; plan(); }, 1500 * q.tries);
+  }
+}
+function fromWorker(w, d) {
+  const q = rings[d.id];
+  if (d.out) { uploads.push({ q, i: d.i, out: d.out, store: q.store, w }); return; }
+  w.load--; q.worker = null;
+  if (d.error) { console.warn(q.url, d.error); q.tries++; }
+  if (q.state === "unpacking") q.state = d.error ? "idle" : "ready";
+  plan();
+}
+/** Puts waiting pictures on the graphics chip for at most ms milliseconds, so that no frame is held up. */
+export function uploadSome(ms) {
+  const end = performance.now() + ms;
+  let n = 0;
+  while (uploads.length && (n === 0 || performance.now() < end)) {
+    const { q, i, out, store, w } = uploads.shift();
+    if (store && store === q.store) { gpu.putPicture(store, i, out); q.got++; n++; }
+    w.postMessage({ id: q.id, credit: 1 });
+  }
+  if (n) changed();
+}
+export function loaded() {               // share of the pictures that are ready, 0..1
+  if (!rings.length) return 0;
+  let have = 0, all = 0;
+  for (const q of rings) { have += q.got; all += q.Y.hframes; }
+  return have / all;
+}
+export const stats = () => ({ loaded: loaded(), settled, bytes: gpu.bytes, waiting: uploads.length,
+  rings: rings.map(q => [q.l, q.r, q.state, q.got, q.store ? q.store.bytes : 0]) });
+
+/** The ready pictures nearest to the wanted columns: all in one ring, shifted together. Never blends. */
+export function readyPictures(layer, cols, row) {
+  const n = stepCount(), Y = S.layers[layer], base = rings.findIndex(q => q.l === layer);
+  for (let j = 0; j < 2 * Y.vframes; j++) {
+    const dr = j % 2 ? -(j + 1) / 2 : j / 2;
+    const q = row + dr >= 0 && row + dr < Y.vframes && rings[base + row + dr];
+    if (!q || !q.store) continue;
+    for (let k = 0; k <= 48; k++) {
+      const s = k % 2 ? (k + 1) / 2 : -k / 2, at = cols.map(c => mod(c + s, n));
+      if (at.every(c => q.store.have[c])) return { store: q.store, cols: at, row: row + dr };
+    }
+  }
+  return null;
+}
+
+// ---- where the live flower stands: photograph i has the turntable at (255 - i) steps
+export function spinOf(what) {
+  const last = (stepCount() - 1) * STEP;
+  if (what !== 0) return last - state.angle;
+  return last - state.angle + (stepCount() - 1) / 2 * (360 / L.splat_rig.per_turn_refined - STEP);   // the splat found its own step
+}
+export const liveMatrix = what => specimenMatrix(what === 0 ? L.splat_rig : L.rig, spinOf(what), state.elev);
+export const lensDistance = () => 1 / Math.tan(L.rig.fov_deg * Math.PI / 360);
+
+let sorter = null, sorting = false, lastSort = null;
+/** Keeps the splats in depth order for an eye position given in the splat's own frame. */
+export function sortSplats(VM) {
+  if (!sorter || sorting) return;
+  const inv = M4.rigidInverse(VM), eye = M4.apply(inv, [0, 0, 0]), f = M4.apply(inv, [0, 0, -1]).map((v, i) => v - eye[i]);
+  const l = Math.hypot(...f), forward = f.map(v => v / l), dir = eye.map((v, i) => v / Math.hypot(...eye));
+  const same = lastSort && forward.every((v, i) => Math.abs(v - lastSort.forward[i]) < 0.008) && dir.every((v, i) => Math.abs(v - lastSort.dir[i]) < 0.008);
+  if (same) return;
+  sorting = true; lastSort = { forward, dir };
+  sorter.postMessage({ eye, forward });
+}
+
+// ---- the page's own view: exactly the scan camera, so pictures and live flower coincide
+const FLIP = new Float32Array([1, 0, 0, 0, 0, -1, 0, 0, 0, 0, -1, 0, 0, 0, 0, 1]);     // x right, y down, z away -> WebGL's eye frame
+/** Lines and points stand on black, as in their pictures. */
+export const ground = () => state.layer > 1 ? [0, 0, 0, 1] : [0.09, 0.09, 0.1, 1];
+const ONE = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
+function draw() {
+  const gl = gpu.gl, dpr = Math.min(3, devicePixelRatio || 1), w = Math.round(innerWidth * dpr), h = Math.round(innerHeight * dpr);
+  if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, w, h);
+  gl.clearColor(...ground()); gl.enable(gl.DEPTH_TEST); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+  const D = L ? lensDistance() : 10.385, ph = pictureHeight() * dpr, n = 2, f = 40;
+  const P = new Float32Array([D * ph / w, 0, 0, 0, 0, D * ph / h, 0, 0, 0, 0, (f + n) / (n - f), -1, 0, 0, 2 * f * n / (n - f), 0]);
+  if (state.live) {
+    if (!gpu.live) return;
+    const M = liveMatrix(state.layer);
+    if (state.layer === 0) sortSplats(M4.mul(FLIP, M));
+    gpu.drawLive(state.layer, P, FLIP, M, spinOf(state.layer), [w, h], ONE, D);
+  } else if (S) {
+    const pic = readyPictures(state.layer, [column(state.angle)], rowOf(state.layer, state.elev));
+    if (pic) gpu.drawPicture(pic.store, pic.cols[0], M4.mul(P, FLIP), D);
+  }
+}
+const pictureHeight = () => Math.min(innerHeight, innerWidth * 4 / 3) * state.zoom;
+
+let lastHud = "";
+function hud() {
+  const Y = S && S.layers[state.layer], a = mod(state.angle, 360), part = loaded();
+  let t = state.live ? `${LIVE_NAMES[state.layer]}, live   ${a.toFixed(1)}°   ${state.elev.toFixed(0)}° up`
+    : `${NAMES[state.layer]}   picture ${column(a) + 1}/${stepCount()}` + (Y.vframes > 1 ? `   ${Y.vAngles[rowOf(state.layer, state.elev)]}° up` : "   one height only");
+  if (S && !(PHONE && state.live)) t += settled ? "" : `   pictures ${Math.floor(100 * part)}%`;
+  if (t !== lastHud) $("hud").textContent = lastHud = t;
+}
+export function mark() {
+  const w = wanted();
+  document.querySelectorAll("#side .layer").forEach((b, i) => { b.classList.toggle("on", i === w.layer); b.setAttribute("aria-pressed", i === w.layer); });
+  for (const [id, on] of [["live", w.live], ["pics", !w.live]]) { $(id).classList.toggle("on", on); $(id).setAttribute("aria-pressed", on); }
+}
+
+let last = 0, hashAt = 0;
+export function tick(now) {              // what goes on in VR and on the page alike
+  const dt = Math.min(0.1, (now - last) / 1000); last = now;
+  stepGlide(dt);
+  return dt;
+}
+function loop(now) {
+  if (state.xr) return;                  // the headset has its own loop
+  requestAnimationFrame(loop);
+  tick(now);
+  uploadSome(6);
+  if (!state.dirty) return;
+  state.dirty = false;
+  draw(); hud();
+  if (now - hashAt > 300) { hashAt = now; history.replaceState(null, "", `#l=${state.layer}&live=${+state.live}&a=${state.angle.toFixed(1)}&e=${state.elev.toFixed(0)}`); }
+}
+export function resume() { state.xr = null; state.headElev = 0; changed(); requestAnimationFrame(loop); }
+
+// ---- mouse, touch, keys: a drag across the picture goes once round, as in the other viewers
+const fingers = new Map();
+let drag = null;
+canvas.addEventListener("pointerdown", e => {
+  canvas.setPointerCapture(e.pointerId); fingers.set(e.pointerId, e); canvas.classList.add("dragging"); startDrag();
+});
+function startDrag() {
+  const [a, b] = [...fingers.values()];
+  drag = a && { x: a.clientX, y: a.clientY, angle: state.angle, elev: state.elev, zoom: state.zoom, gap: b && Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY) };
+}
+canvas.addEventListener("pointermove", e => {
+  if (!fingers.has(e.pointerId)) return;
+  fingers.set(e.pointerId, e);
+  const [a, b] = [...fingers.values()], h = pictureHeight() / state.zoom, slow = state.live ? Math.max(1, state.zoom) : 1;
+  if (b && drag.gap) { zoom(drag.zoom * Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY) / drag.gap); return; }
+  state.angle = mod(drag.angle + (a.clientX - drag.x) / (h * 0.75) * 355 / slow, 360);
+  tiltTo(drag.elev + (a.clientY - drag.y) / h * 95 / slow);
+});
+for (const n of ["pointerup", "pointercancel"]) canvas.addEventListener(n, e => { fingers.delete(e.pointerId); startDrag(); if (!fingers.size) { canvas.classList.remove("dragging"); plan(); } });
+const zoom = z => { state.zoom = Math.max(0.5, Math.min(8, z)); changed(); };
+canvas.addEventListener("wheel", e => { e.preventDefault(); zoom(state.zoom * Math.exp(-e.deltaY * 0.0015)); }, { passive: false });
+addEventListener("keydown", e => {
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  const k = e.shiftKey ? 5 : 1, up = state.live ? 1 : 5;
+  if (e.key >= "1" && e.key <= "4") show(+e.key - 1);
+  else if (e.key === "l" || e.key === "L") show(wanted().layer, !wanted().live);
+  else if (e.key === "ArrowRight") turnBy(STEP * k);
+  else if (e.key === "ArrowLeft") turnBy(-STEP * k);
+  else if (e.key === "ArrowUp") { tiltTo(state.elev + up * k); plan(); }
+  else if (e.key === "ArrowDown") { tiltTo(state.elev - up * k); plan(); }
+  else return;
+  e.preventDefault();
+});
+addEventListener("resize", changed);
+canvas.addEventListener("webglcontextlost", () => { try { sessionStorage.setItem("multimodal-crashes", CRASHES + 1); sessionStorage.removeItem("multimodal-open"); } catch (e) {} location.reload(); });
+
+// ---- start
+function fail(e) { console.error(e); $("msg").textContent = "Could not start: " + (e.message || e); $("msg").style.display = "block"; document.body.dataset.status = "error"; }
+async function loadLive() {
+  const [meta, packed, picture, wall] = await Promise.all([fetch("data/live.json").then(r => r.json()), fetch("data/live.bin.gz").then(r => r.arrayBuffer()), ...["paint", "backdrop"].map(n => fetch(`data/${n}.webp`).then(r => r.blob()))]);
+  const [paint, backdrop] = await Promise.all([picture, wall].map(b => createImageBitmap(b, { colorSpaceConversion: "none", premultiplyAlpha: "none" })));
+  let raw = packed;                      // (some servers unpack .gz files on the way)
+  const head = new Uint8Array(packed, 0, 2);
+  if (head[0] === 0x1f && head[1] === 0x8b) raw = await new Response(new Blob([packed]).stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer();
+  const types = { float32: Float32Array, uint8: Uint8Array, int8: Int8Array, uint16: Uint16Array, uint32: Uint32Array }, A = {};
+  for (const [k, { at, type, shape }] of Object.entries(meta.arrays)) A[k] = new types[type](raw, at, shape.reduce((a, b) => a * b, 1));
+  L = { ...meta, arrays: A };
+  gpu.loadLive(L, paint, backdrop);
+  sorter = new Worker("splats.js");
+  sorter.onmessage = e => { gpu.sortedSplats(e.data); sorting = false; changed(); };
+  const pos = A.splat_position.slice(), look = A.splat.slice();
+  sorter.postMessage({ pos, look, scale: L.splat_sh }, [pos.buffer, look.buffer]);
+  L.arrays = null;
+}
+async function start() {
+  gpu = new Gpu(canvas);
+  NAMES.forEach((n, i) => { const b = document.createElement("button"); b.className = "layer"; b.textContent = `${i + 1}  ${n}`; b.onclick = () => show(i); $("side").append(b); });
+  $("live").onclick = () => show(wanted().layer, true);
+  $("pics").onclick = () => show(wanted().layer, false);
+  const h = new URLSearchParams(location.hash.slice(1)), num = (k, lo, hi, d) => h.has(k) && isFinite(+h.get(k)) ? Math.max(lo, Math.min(hi, +h.get(k))) : d;
+  Object.assign(state, { layer: Math.round(num("l", 0, 3, 1)), live: h.get("live") !== "0", angle: num("a", 0, 360, 178), elev: num("e", LOW, HIGH, 20) });
+  const pictures = await fetch("data/pictures.json").then(r => r.json());
+  pictures.layers.forEach(Y => { if (Y.kind === "webp") Y.tileBytes = 31e6; });
+  STEP = pictures.step; S = pictures;
+  if (!state.live) tiltTo(state.elev);
+  mark();
+  await loadLive();
+  setupRings(); plan();
+  $("msg").style.display = "none";
+  document.body.dataset.status = "ready";
+  requestAnimationFrame(loop);
+  startVR($("vr"), +query.get("scale") || 1).catch(fail);
+}
+start().catch(fail);
+window.app = { state, show, stats, turnBy, tiltTo, draw, uploadSome, column, get gpu() { return gpu; }, changed };   // for tests

@@ -1,0 +1,296 @@
+// VR: the specimen stands 1.2 m ahead, in the same place whether it is a pair of pictures or the live flower.
+import { state, S, STEP, L, gpu, NAMES, LIVE_NAMES, turnBy, tiltTo, show, plan, wanted, tick, uploadSome, loaded, column, rowOf, stepCount,
+  readyPictures, liveMatrix, spinOf, sortSplats, lensDistance, resume, mark, ground } from "./app.js";
+import { M4 } from "./gpu.js";
+
+const V = {
+  add: (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]], sub: (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]],
+  mul: (a, s) => [a[0] * s, a[1] * s, a[2] * s], dot: (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2],
+  cross: (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]],
+  norm: a => { const l = Math.hypot(...a) || 1; return a.map(v => v / l); }, of: p => [p.x, p.y, p.z],
+  rot: (q, v) => { const u = [q.x, q.y, q.z], s = q.w; return V.add(V.add(V.mul(u, 2 * V.dot(u, v)), V.mul(v, s * s - V.dot(u, u))), V.mul(V.cross(u, v), 2 * s)); },
+};
+const LINKS = [["Four layers", "../index.html"], ["Seedling", "../360_scan_seedling.html"], ["Purple flower", "../360_scan_purple_flower.html"],
+  ["White flower", "../360_scan_white_flower.html"], ["Flower bud", "../360_scan_flower_bud.html"], ["LED", "../360_scan_led.html"]];
+const MIN = 0.3, MAX = 4, SPAN = 355;    // SPAN: degrees that half a metre of hand travel turns, as in the other viewers
+let xr = null;
+
+// ---- pictures in stereo: each eye gets a photograph, a few degrees apart. On the high rings turning the table mostly
+// spins the picture in its own plane: the eyes sit further apart there, and each picture is rolled back upright.
+const ringElev = () => (S.ringElev + S.layers[state.layer].vAngles[rowOf(state.layer, viewElev())]) * Math.PI / 180;
+const widen = () => 1 / Math.max(0.05, Math.cos(ringElev()));
+const viewElev = () => Math.max(0, Math.min(90, state.elev + xr.headElev));
+const eyeGap = () => Math.min(Math.max(xr.depth, 24), xr.depth * widen());
+function eyePictures() {
+  // The left eye sits further along the scan than the right one ("swapped" compared with the order of the pictures).
+  const gap = eyeGap(), mid = state.angle + xr.headAngle, way = xr.swap ? 1 : -1;
+  const cols = [mid + way * gap / 2, mid - way * gap / 2].map(column);
+  return readyPictures(state.layer, cols, rowOf(state.layer, viewElev()));
+}
+function eyeRoll(col, row) {
+  if (S.layers[state.layer].vframes === 1) return 0;
+  let d = col * STEP - state.angle;
+  d -= 360 * Math.round(d / 360);
+  return -d * Math.PI / 180 * Math.sin((S.ringElev + S.layers[state.layer].vAngles[row]) * Math.PI / 180);
+}
+
+// ---- buttons
+const live = () => wanted().live;
+const PANEL = [
+  { t: "Live 3D", act: () => show(wanted().layer, true), on: live },
+  { t: "Pictures", act: () => show(wanted().layer, false), on: () => !live() },
+  { t: "◀ Layer", act: () => nextLayer(-1) },
+  { t: "Layer ▶", act: () => nextLayer(1) },
+  { t: "Swap eyes", act: () => { xr.swap = !xr.swap; }, on: () => xr.swap, dim: live },
+  { t: () => ["Head: off", "Head: on", "Head: rev"][xr.head], act: () => { xr.head = (xr.head + 1) % 3; }, on: () => xr.head > 0, dim: live },
+  { t: "Depth −", act: () => { xr.depth = Math.max(STEP, xr.depth - STEP); }, dim: live },
+  { t: "Depth +", act: () => { xr.depth = Math.min(40, xr.depth + STEP); }, dim: live },
+  { t: "Size −", act: () => size(xr.scale / 1.25) },
+  { t: "Size +", act: () => size(xr.scale * 1.25) },
+  { t: "Reset size", act: () => size(1) },
+  { t: "Spin", act: () => { xr.spin = !xr.spin; }, on: () => xr.spin },
+  { t: "Lower", act: () => { tiltTo(state.elev - 5); plan(); } },
+  { t: "Higher", act: () => { tiltTo(state.elev + 5); plan(); } },
+  { t: "Recenter", act: () => { xr.place = null; xr.now = true; } },
+  { t: "Exit VR", act: () => xr.session.end() },
+];
+const side = () => NAMES.map((t, i) => ({ t, act: () => show(i), on: () => wanted().layer === i }));
+const PAGES = LINKS.map(([t, url]) => ({ t, act: () => { location.href = url; } }));
+const nextLayer = d => show((wanted().layer + d + 4) % 4);
+const size = f => { xr.scale = Math.max(MIN, Math.min(MAX, f)); };
+
+/** A board of buttons: canvas, texture and the hit test. */
+class Board {
+  constructor(items, cols, cw, ch) {
+    Object.assign(this, { items, cols, rows: Math.ceil(items.length / cols), key: null, tex: null });
+    this.canvas = Object.assign(document.createElement("canvas"), { width: cols * cw, height: this.rows * ch });
+  }
+  at(hit) {
+    if (!hit) return -1;
+    const x = hit.x * this.cols, y = hit.y * this.rows, c = Math.floor(x), r = Math.floor(y), i = r * this.cols + c;
+    return x - c < 0.04 || x - c > 0.96 || y - r < 0.08 || y - r > 0.92 || i >= this.items.length ? -1 : i;
+  }
+  refresh() {
+    const label = b => typeof b.t === "function" ? b.t() : b.t;
+    const key = this.items.map(b => `${label(b)}|${!!(b.on && b.on())}|${!!(b.dim && b.dim())}|${xr.hover === b}`).join();
+    if (key === this.key) return;
+    this.key = key;
+    const g = this.canvas.getContext("2d"), w = this.canvas.width / this.cols, h = this.canvas.height / this.rows;
+    g.fillStyle = "#1b1b1f"; g.fillRect(0, 0, this.canvas.width, this.canvas.height);
+    g.font = "600 40px system-ui, sans-serif"; g.textAlign = "center"; g.textBaseline = "middle";
+    this.items.forEach((b, i) => {
+      const x = i % this.cols * w, y = Math.floor(i / this.cols) * h, dim = b.dim && b.dim(), on = b.on && b.on();
+      g.fillStyle = dim ? "#26262a" : on ? "#b8322b" : xr.hover === b ? "#3d6fe0" : "#3a3a42";
+      g.beginPath(); g.roundRect(x + w * 0.04, y + h * 0.08, w * 0.92, h * 0.84, 18); g.fill();
+      g.fillStyle = dim ? "#777" : "#fff"; g.fillText(label(b), x + w / 2, y + h / 2, w * 0.86);
+    });
+    this.tex = gpu.canvasTexture(this.canvas, this.tex);
+  }
+}
+function press(b) {
+  const now = performance.now();
+  if (!b || (b.dim && b.dim()) || now - xr.pressed < 350) return;
+  xr.pressed = now; b.act();
+}
+
+// ---- places in the room
+function settle(pose) {                  // in front of the head, facing it
+  const head = V.of(pose.transform.position), up = [0, 1, 0];
+  let f = V.rot(pose.transform.orientation, [0, 0, -1]); f = V.norm([f[0], 0, f[2]]);
+  const r = V.norm(V.cross(f, up)), lean = 35 * Math.PI / 180;
+  xr.place = { r, up, f, photo: V.add(head, V.mul(f, 1.2)), panel: V.add(V.add(head, V.mul(f, 0.42)), [0, -0.38, 0]),
+    pv: V.norm(V.add(V.mul(up, Math.cos(lean)), V.mul(f, Math.sin(lean)))) };
+}
+function quads() {
+  const { r, up, photo, panel, pv } = xr.place, h = 0.8 * xr.scale, w = h * S.width / S.height, ph = 0.19;
+  const q = xr.q = {
+    panel: { c: panel, u: r, v: pv, w: 0.3, h: ph, board: xr.panel },
+    handle: { c: V.add(panel, V.mul(pv, ph / 2 + 0.02)), u: r, v: pv, w: 0.18, h: 0.028, tex: xr.grey },
+    pages: { c: V.sub(panel, V.mul(r, 0.15 + 0.015 + 0.055)), u: r, v: pv, w: 0.11, h: ph, board: xr.pages },
+    label: { c: V.add(photo, [0, -h / 2 - 0.06 - (state.live ? 0.13 * xr.scale : 0), 0]), u: r, v: up, w: 0.8, h: 0.06, tex: xr.labelTex },
+    side: { c: V.add(photo, V.mul(r, w / 2 + 0.03 + 0.15)), u: r, v: up, w: 0.3, h: 0.35, board: xr.side },
+  };
+  for (const b of [q.panel, q.pages, q.side]) b.tex = b.board.tex;
+  return [q.panel, q.handle, q.pages, q.label, q.side];
+}
+function hitQuad(q, o, d) {              // ray against a quad -> { x, y in 0..1, t, p }
+  const n = V.cross(q.u, q.v), den = V.dot(d, n);
+  if (Math.abs(den) < 1e-6) return null;
+  const t = V.dot(V.sub(q.c, o), n) / den, p = V.add(o, V.mul(d, t)), r = V.sub(p, q.c);
+  const x = V.dot(r, q.u) / q.w + 0.5, y = 0.5 - V.dot(r, q.v) / q.h;
+  return t >= 0 && x >= 0 && x <= 1 && y >= 0 && y <= 1 ? { x, y, t, p } : null;
+}
+/** Scan camera frame -> room: the plane through the turntable axis is the picture's plane. */
+function roomMatrix() {
+  const { r, up, f, photo } = xr.place, s = 0.4 * xr.scale, D = lensDistance(), at = V.sub(photo, V.mul(f, D * s));
+  return new Float32Array([...V.mul(r, s), 0, ...V.mul(up, -s), 0, ...V.mul(f, s), 0, ...at, 1]);
+}
+function caption() {
+  const part = loaded(), Y = S.layers[state.layer], a = ((state.angle % 360) + 360) % 360;
+  const what = state.live ? `${LIVE_NAMES[state.layer]}, live   ${a.toFixed(0)}°   ${state.elev.toFixed(0)}° up`
+    : `${NAMES[state.layer]}   ${a.toFixed(0)}°   ${Y.vAngles[rowOf(state.layer, viewElev())]}° up   depth ${xr.depth.toFixed(0)}°`;
+  const t = `${what}   ${xr.fps} fps   ✥ move` + (part < 0.999 && !state.live ? `   ${Math.floor(part * 100)}%` : "");
+  if (t === xr.caption) return;
+  xr.caption = t;
+  const c = xr.labelCanvas, g = c.getContext("2d");
+  g.fillStyle = "#222"; g.fillRect(0, 0, c.width, c.height);
+  g.fillStyle = "#eee"; g.font = "38px system-ui, sans-serif"; g.textAlign = "center"; g.textBaseline = "middle";
+  g.fillText(t, c.width / 2, c.height / 2, c.width * 0.96);
+  xr.labelTex = gpu.canvasTexture(c, xr.labelTex);
+}
+
+// ---- hands and controllers
+const joint = (frame, hand, name) => { const j = hand.get(name), p = j && frame.getJointPose(j, xr.space); return p ? V.of(p.transform.position) : null; };
+const buttonsUnder = (o, d) => {         // the nearest thing a ray meets
+  let best = null;
+  for (const [name, q] of Object.entries(xr.q)) { const hit = hitQuad(q, o, d); if (hit && (!best || hit.t < best.hit.t)) best = { name, q, hit }; }
+  if (best && best.q.board) best.button = best.q.board.items[best.q.board.at(best.hit)] || null;
+  return best;
+};
+function input(frame, dt) {
+  xr.hover = null; xr.dots = []; xr.cursors = [];
+  for (const src of xr.session.inputSources) {
+    const rp = frame.getPose(src.targetRaySpace, xr.space);
+    if (rp) {
+      const b = buttonsUnder(V.of(rp.transform.position), V.rot(rp.transform.orientation, [0, 0, -1]));
+      if (b) { xr.cursors.push(V.sub(b.hit.p, V.mul(V.rot(rp.transform.orientation, [0, 0, -1]), 0.003))); if (b.button) xr.hover = b.button; }
+    }
+    if (src.hand) {
+      for (const j of src.hand.values()) { const p = frame.getJointPose(j, xr.space); if (p) xr.dots.push(V.of(p.transform.position)); }
+      const tip = joint(frame, src.hand, "index-finger-tip"), was = xr.pokes.get(src.handedness) ?? 1;   // a fingertip through the panel
+      if (tip) {
+        const n = V.cross(xr.q.panel.u, xr.q.panel.v), s = V.dot(V.sub(tip, xr.q.panel.c), n);
+        let b = null;
+        for (const q of [xr.q.panel, xr.q.pages]) { const hit = hitQuad(q, tip, V.mul(n, -1)) || hitQuad(q, tip, n); b = b || (hit && q.board.items[q.board.at(hit)]); }
+        if (b && s < 0.05) xr.hover = b;
+        if (b && was > 0.008 && s <= 0.008 && s > -0.05) press(b);
+        xr.pokes.set(src.handedness, s);
+      }
+    } else if (src.gamepad) {
+      const gp = src.gamepad, [x, y] = gp.axes.length >= 4 ? [gp.axes[2], gp.axes[3]] : [gp.axes[0] || 0, gp.axes[1] || 0];
+      if (Math.abs(x) > 0.15) turnBy(x * dt * 90);
+      if (Math.abs(y) > 0.15) { xr.tilted = true; tiltTo(state.elev - y * dt * 40); }
+      const click = (i, fn) => { const k = src.handedness + i, now = !!(gp.buttons[i] && gp.buttons[i].pressed); if (now && !xr.down.get(k)) fn(); xr.down.set(k, now); };
+      click(3, () => show(wanted().layer, !wanted().live));                  // stick pressed: live 3D or pictures
+      click(4, () => nextLayer(1));                                          // A, X
+      click(5, () => { if (!live()) xr.swap = !xr.swap; });                  // B, Y
+    }
+  }
+  const place = src => { const p = frame.getPose(src.gripSpace || src.targetRaySpace, xr.space); return p && V.of(p.transform.position); };
+  for (const [src, m] of xr.moves) { const p = place(src); if (p) xr.place[m.what] = V.add(p, m.offset); }
+  const held = [...xr.drags].map(([src, d]) => [d, place(src)]).filter(x => x[1]);
+  if (held.length >= 2) {                // both hands: pull apart to enlarge
+    const gap = Math.hypot(...V.sub(held[0][1], held[1][1]));
+    if (!xr.pull) xr.pull = { gap: Math.max(0.05, gap), scale: xr.scale };
+    if (Math.abs(gap - xr.pull.gap) > 0.03) size(xr.pull.scale * gap / xr.pull.gap);
+  } else {
+    xr.pull = null;
+    if (held.length === 1) {             // one hand: turn and tilt
+      const [d, p] = held[0];
+      if (!d.start) Object.assign(d, { start: p, angle: state.angle, elev: state.elev });
+      const m = V.sub(p, d.start);
+      state.angle = (((d.angle + V.dot(m, xr.place.r) / 0.5 * SPAN) % 360) + 360) % 360;
+      if (Math.abs(m[1]) > 0.01) tiltTo(d.elev - m[1] / 0.5 * 95);
+    }
+  }
+  if (xr.spin && !held.length) turnBy(30 * dt);
+}
+function selectStart(e) {
+  if (!xr.q) return;
+  const src = e.inputSource, rp = e.frame.getPose(src.targetRaySpace, xr.space);
+  if (rp) {
+    const b = buttonsUnder(V.of(rp.transform.position), V.rot(rp.transform.orientation, [0, 0, -1]));
+    if (b) {
+      const what = { handle: "panel", label: "photo" }[b.name], gp = e.frame.getPose(src.gripSpace || src.targetRaySpace, xr.space);
+      if (what && gp) xr.moves.set(src, { what, offset: V.sub(xr.place[what], V.of(gp.transform.position)) });
+      else press(b.button);
+      return;
+    }
+  }
+  grab(src);
+}
+function grab(src) { if (!xr.drags.has(src) && !xr.moves.has(src)) { xr.drags.set(src, {}); xr.pull = null; } }
+function release(e) {
+  xr.moves.delete(e.inputSource);
+  if (!xr.drags.delete(e.inputSource)) return;
+  for (const d of xr.drags.values()) d.start = null;                         // the other hand goes on from here
+  plan();
+}
+
+// ---- one frame
+function vrFrame(now, frame) {
+  const s = frame.session;
+  s.requestAnimationFrame(vrFrame);
+  const dt = tick(now), pose = frame.getViewerPose(xr.space), gl = gpu.gl, out = s.renderState.baseLayer;
+  if (now - xr.second > 1000) { xr.fps = Math.round(xr.count * 1000 / (now - xr.second)); xr.second = now; xr.count = 0; }
+  xr.count++;
+  uploadSome(2);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, out.framebuffer);
+  gl.enable(gl.DEPTH_TEST); gl.clearColor(...ground()); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+  if (!pose) return;
+  if (!xr.place) { if (++xr.wait < 30 && !xr.now) return; settle(pose); }    // the first head positions can be off
+  quads();
+  input(frame, dt);
+  if (!xr.place) return;                 // Recenter was pressed
+  // Pictures follow the head: sideways to the next photographs, up and down to the next ring. The live flower needs
+  // none of this, it simply stands there.
+  xr.headAngle = xr.headElev = 0;
+  if (!state.live && xr.head) {
+    const { r, up, f, photo } = xr.place, d = V.sub(V.of(pose.transform.position), photo), off = Math.max(0.2, -V.dot(d, f));
+    if (S.layers[state.layer].vframes > 1) xr.headElev = Math.atan2(V.dot(d, up), off) * 180 / Math.PI;
+    const a = Math.atan2(V.dot(d, r), off) * 180 / Math.PI * widen() * (xr.head === 2 ? -1 : 1);
+    xr.headAngle = Math.max(-24 * STEP, Math.min(24 * STEP, a));
+  }
+  state.headElev = xr.headElev;
+  if (!state.live && rowOf(state.layer, viewElev()) !== xr.row) { xr.row = rowOf(state.layer, viewElev()); plan(); }
+  for (const b of [xr.panel, xr.side, xr.pages]) b.refresh();
+  caption();
+  const list = quads(), { r, up } = xr.place;
+  for (const c of xr.dots) list.push({ c, u: r, v: up, w: 0.007, h: 0.007, tex: xr.blue });
+  for (const c of xr.cursors) list.push({ c, u: r, v: up, w: 0.012, h: 0.012, tex: xr.white });
+  gpu.setQuads(list);
+  const room = roomMatrix(), M = state.live && gpu.live ? M4.mul(room, liveMatrix(state.layer)) : null;
+  if (M && state.layer === 0) sortSplats(M4.mul(pose.transform.inverse.matrix, M));
+  const pics = state.live ? null : eyePictures();
+  pose.views.forEach((view, i) => {
+    const vp = out.getViewport(view), eye = view.eye === "right" ? 1 : view.eye === "left" ? 0 : Math.min(i, 1);
+    const Vm = view.transform.inverse.matrix, VP = M4.mul(view.projectionMatrix, Vm);
+    gl.viewport(vp.x, vp.y, vp.width, vp.height);
+    gpu.drawQuads(VP);
+    if (M) gpu.drawLive(state.layer, view.projectionMatrix, Vm, M, spinOf(state.layer), [vp.width, vp.height], room, lensDistance(), 1.2 / (0.4 * xr.scale), 1);
+    else if (pics) gpu.drawPicture(pics.store, pics.cols[eye], M4.mul(VP, room), lensDistance(), eyeRoll(pics.cols[eye], pics.row));
+  });
+  xr.pics = pics; xr.frames++;
+}
+
+async function enter(button, scale) {
+  if (xr) { xr.session.end(); return; }
+  const session = await navigator.xr.requestSession("immersive-vr", { optionalFeatures: ["local-floor", "hand-tracking"] }), gl = gpu.gl;
+  await gl.makeXRCompatible();
+  xr = window.app.xr = { session, space: null, place: null, q: null, wait: 0, now: false, scale: 1, spin: false, hover: null, pressed: 0,
+    swap: true, head: 2, depth: 3 * STEP, headAngle: 0, headElev: 0,         // eyes swapped, head tracking reversed: as the other viewers start
+    drags: new Map(), moves: new Map(), pokes: new Map(), down: new Map(), pull: null, dots: [], cursors: [], fps: 0, second: 0, count: 0, frames: 0,
+    panel: new Board(PANEL, 4, 250, 118), side: new Board(side(), 1, 400, 116), pages: new Board(PAGES, 1, 330, 95),
+    labelCanvas: Object.assign(document.createElement("canvas"), { width: 1280, height: 96 }), labelTex: null, caption: "",
+    grey: gpu.colourTexture([110, 110, 120]), blue: gpu.colourTexture([90, 220, 255]), white: gpu.colourTexture([255, 255, 255]) };
+  const layer = new XRWebGLLayer(session, gl, { antialias: true, framebufferScaleFactor: scale });
+  if ("fixedFoveation" in layer) layer.fixedFoveation = 0.3;
+  session.updateRenderState({ baseLayer: layer, depthNear: 0.05, depthFar: 30 });
+  xr.space = await session.requestReferenceSpace("local-floor").catch(() => session.requestReferenceSpace("local"));
+  if (session.updateTargetFrameRate && session.supportedFrameRates) {
+    const rates = [...session.supportedFrameRates].filter(r => r <= 90);
+    if (rates.length) session.updateTargetFrameRate(Math.max(...rates)).catch(() => {});
+  }
+  session.addEventListener("selectstart", selectStart); session.addEventListener("selectend", release);
+  session.addEventListener("squeezestart", e => grab(e.inputSource)); session.addEventListener("squeezeend", release);
+  session.addEventListener("end", () => { xr = window.app.xr = null; button.textContent = "Enter VR"; resume(); mark(); });
+  button.textContent = "Exit VR";
+  state.xr = xr;
+  session.requestAnimationFrame(vrFrame);
+}
+export async function startVR(button, scale) {
+  if (!navigator.xr || !await navigator.xr.isSessionSupported("immersive-vr").catch(() => false)) return;
+  const go = () => enter(button, scale).catch(e => { console.error(e); alert("Could not start VR: " + e.message); });
+  button.style.display = "block"; button.onclick = go;
+  navigator.xr.addEventListener("sessiongranted", go);
+}
