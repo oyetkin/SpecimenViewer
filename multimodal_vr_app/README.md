@@ -1,0 +1,126 @@
+# Pictures and live 3D in one VR app
+
+**[Open the app](https://oyetkin.github.io/SpecimenViewer/multimodal_vr_app/)** in the Quest browser and press *Enter VR*, or look at it on a computer.
+
+The [four layers](../four_layer/) of the purple flower, each in two forms that can be switched at any moment:
+
+- **Pictures**: the photographs and renders themselves, at full size, kept on the graphics chip in the form it reads directly.
+- **Live 3D**: the same thing as an object, drawn fresh for each eye in every frame. Nothing steps when the head moves.
+
+![Pictures above, live 3D below](images/pictures_and_live.jpg)
+
+*Top: pictures. Bottom: live 3D from the same camera. Left to right: real scan, Blender render, wireframe, point cloud.*
+
+| Layer | As pictures | Live |
+|---|---|---|
+| 1 Real scan | 256 photographs, one height | The [Gaussian splat trained on those photographs](../gaussian_splatting/), 41,000 splats |
+| 2 Blender render | 256 around × 19 heights | The [Blender model](../blender_model/) itself, 168,000 triangles, with the scan's lamps |
+| 3 Wireframe | 256 × 19 | 37,000 line segments |
+| 4 Point cloud | 256 × 19 | 23,000 points |
+
+Only layer 1 comes from photographs alone. Layers 2 to 4 come from the fitted model, in which the throat and the table are assumed.
+
+## In VR
+
+![Left and right eye in the emulated headset](images/vr.jpg)
+
+*Both eyes' views in an emulated headset. Top: live model. Bottom: pictures.*
+
+| Action | Controllers | Hands |
+|---|---|---|
+| Live 3D or pictures | Panel, or press the thumbstick | Panel |
+| Change layer | Names beside the flower, panel, or A / X | Same, by pinch or poke |
+| Turn and tilt | Hold trigger or grip and move, or thumbstick | Pinch and move |
+| Resize | Both triggers, pull apart | Both hands |
+| Move the flower or the panel | Hold the caption or the grey bar | Same |
+| Swap eyes (pictures only) | Panel, or B / Y | Panel |
+
+Pictures start with eyes swapped and head tracking reversed, like the other viewers. That is also the geometrically right way
+round: the left eye then gets the view from further left, and the pictures turn the way the live flower does. The live flower has no such
+settings, because each eye simply looks at an object in the room. The caption shows the frame rate.
+
+On a computer: drag, arrow keys, wheel to zoom, 1 to 4 for the layer, L for live or pictures.
+
+## How the pictures fit
+
+Unpacked to plain RGBA, the 14,848 pictures take 14 GB. Here all of them take 1.4 GB in the form a Quest uses, at the full 420 × 560:
+
+| Layer | Form on the graphics chip | Memory a picture | Difference from the source picture |
+|---|---|---|---|
+| Plain RGBA, for comparison | | 941 KB | |
+| Real scan | ASTC 6×6 from [KTX2](https://www.khronos.org/ktx/) | 105 KB | 49 dB |
+| Blender render | ASTC 8×8 from KTX2 | 59 KB | 44 dB |
+| Wireframe | tiles, 1 byte a pixel | about 110 KB | 54 dB |
+| Point cloud | tiles, 1 byte a pixel | about 115 KB | 45 dB |
+
+*The differences were measured on screen, pixel for pixel, over 3 to 9 pictures a layer. Above 40 dB is hard to see. The app draws at
+the original pixel size with no blending of neighbouring pictures.*
+
+**Scan and render** are packed with [Basis Universal 2](https://github.com/BinomialLLC/basis_universal) (XUASTC), one KTX2 file per
+height. Workers unpack them to ASTC on the headset. Computers without ASTC get BC7, which takes four times the memory of ASTC 8×8.
+
+**Wireframe and point cloud are not KTX2, on purpose.** Block compression gives each 4×4 or 5×5 block one or two colour ramps, and where
+a green line crosses a blue one the colours bleed:
+
+![Block compression on the wireframe](images/failure_blocks.png)
+
+*Left to right: the source, then one colour ramp per 4×4, 5×5 and 6×6 block (38, 35 and 31 dB).*
+
+Basis Universal's own encoder did better (44 dB at 4×4) but needed 59 KB of file per picture, 290 MB for this layer alone, and GitHub Pages allows
+1 GB for the whole site. So the app reads the lossless files the four-layer viewer already has, and stores only
+the 8×8 tiles that are not black, one byte a pixel with a 256-colour palette. The graphics chip looks up tile, then colour.
+
+**Loading.** All 58 rings are loaded at launch, nearest first, and unpacked in the background. The live flower appears first (about 15 MB); the pictures follow
+(about 430 MB). In VR, new pictures get at most 2 ms of each frame. If a browser runs out of memory, the
+page restarts with half the budget and keeps the nearest rings only. Phones load pictures only when they are asked for.
+
+## The live flower
+
+**Placement.** Pictures and live objects share one frame of reference, the scan camera's. On the page the live flower is seen through
+exactly that lens, so it can be compared with the pictures:
+
+| | Best match when shifted by up to 4 pixels and 2 steps |
+|---|---|
+| Wireframe, points | no shift, same step, at 0°, 45° and 75° up |
+| Splat against photographs | no shift in any of 6 views; same step in 4, one step off in the other two |
+| Model against renders | no shift, same step, at capture height and 45° up; 1 pixel off at 75° up |
+
+In VR a head at 1.2 m sees more perspective than the microscope did, so there the two agree at the turntable's axis and differ a little in front of and behind it.
+
+**Light.** The lamps stand still while the flower turns, so shadows move over it. Cycles baked the light on both sides of every vertex for 24 turntable
+angles (every 15°), and the app goes from one to the next as the flower turns. The paint is applied per pixel. Shine and the lens blur of the renders are left out.
+
+**Backdrop.** The scan's backdrop stands behind the splat and the model. The splat needs it. Its soft edges were trained against that backdrop, and on black they
+show as a pale halo. Taking out the pale splats instead made the petals transparent:
+
+![Splat without backdrop, and with the pale splats removed](images/failure_halo.jpg)
+
+*Top: the splat on black, with its halo. Middle: pale splats removed. Bottom: with the backdrop, as used.*
+
+**Limits.** The photographs were all taken from one height, so the splat gets rough when seen from above; the model does not. The putty is cut off at the lower
+edge of the photographs in VR.
+
+## What was tested
+
+In desktop Chromium with software graphics: every layer in both forms, ASTC and BC7. In an emulated headset ([IWER](https://github.com/meta-quest/immersive-web-emulation-runtime)):
+layer buttons, panel, thumbstick, grabbing, head tracking, and gliding down to the scan's height. **Not tested on a real Quest 2**, so
+the frame rate and whether its browser grants 1.4 GB are open questions. `?mb=800` at the end of the address sets a smaller budget, `?scale=1.3` a sharper picture in the headset.
+
+## Files
+
+| File | |
+|---|---|
+| `index.html`, `app.js`, `vr.js`, `gpu.js` | Page, state and loading, VR, drawing. Plain WebGL 2 and WebXR, no framework |
+| `pictures.js`, `splats.js` | Workers: unpacking pictures, sorting splats |
+| `data/` | KTX2 rings, live flower, paint, palettes |
+| `tools/pack_textures.py`, `tools/bake_model.py` | Make `data/` |
+| `lib/` | Basis Universal transcoder, unchanged, Apache 2.0 |
+
+```bash
+# basisu: build github.com/BinomialLLC/basis_universal (v2) with cmake
+pip install bpy numpy scipy pillow scikit-learn                        # Python 3.13
+python tools/pack_textures.py --basisu path/to/basisu                  # about 15 min on 4 cores
+for i in 0 1 2 3; do python tools/bake_model.py --worker $i/4 & done; wait
+python tools/bake_model.py                                             # collects the light, writes data/live.*
+python -m http.server                                                  # from the repository's top folder
+```

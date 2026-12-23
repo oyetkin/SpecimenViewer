@@ -1,0 +1,121 @@
+{
+ "arrays": {
+  "points": {
+   "at": 0,
+   "type": "float32",
+   "shape": [
+    23323,
+    3
+   ]
+  },
+  "points_normal": {
+   "at": 279876,
+   "type": "int8",
+   "shape": [
+    23323,
+    4
+   ]
+  },
+  "points_colour": {
+   "at": 373168,
+   "type": "uint8",
+   "shape": [
+    23323,
+    2,
+    4
+   ]
+  },
+  "lines": {
+   "at": 559752,
+   "type": "float32",
+   "shape": [
+    37191,
+    6
+   ]
+  },
+  "lines_colour": {
+   "at": 1452336,
+   "type": "uint8",
+   "shape": [
+    37191,
+    4
+   ]
+  },
+  "position": {
+   "at": 1601100,
+   "type": "float32",
+   "shape": [
+    90634,
+    3
+   ]
+  },
+  "normal": {
+   "at": 2688708,
+   "type": "int8",
+   "shape": [
+    90634,
+    4
+   ]
+  },
+  "uv": {
+   "at": 3051244,
+   "type": "uint16",
+   "shape": [
+    90634,
+    4
+   ]
+  },
+  "triangles": {
+   "at": 3776316,
+   "type": "uint32",
+   "shape": [
+    168078,
+    3
+   ]
+  },
+  "light": {
+   "at": 5793252,
+   "type": "uint8",
+   "shape": [
+    2,
+    24,
+    90634,
+    3
+   ]
+  },
+  "splat_position": {
+   "at": 18844548,
+   "type": "float32",
+   "shape": [
+    41294,
+    3
+   ]
+  },
+  "splat": {
+   "at": 19340076,
+   "type": "uint8",
+   "shape": [
+    41294,
+    56
+   ]
+  }
+ },
+ "light_top": 1.1743662059307098,
+ "angles": 24,
+ "rig": {
+  "elev_deg": -6.598902316130017,
+  "tilt_deg": -1.3495666193756528,
+  "axis_x": 0.005979010835289955,
+  "per_turn_refined": 259.1374289317572,
+  "fov_deg": 11.0
+ },
+ "splat_rig": {
+  "elev_deg": -4.922787554187228,
+  "tilt_deg": -1.733627622796941,
+  "axis_x": 0.009942790493369102,
+  "per_turn_refined": 259.72379586141324,
+  "fov_deg": 11.0
+ },
+ "splat_sh": 0.23957397043704987,
+ "frames": 256
+}

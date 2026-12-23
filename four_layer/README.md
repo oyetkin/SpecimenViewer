@@ -3,6 +3,7 @@
 **[Open the viewer](https://oyetkin.github.io/SpecimenViewer/)** (also the site's main page; it has *Enter VR*).
 
 One flower, four pictures of it from the same camera. Keys 1 to 4 or the buttons switch layer.
+The [multimodal VR app](../multimodal_vr_app/) has the same layers with faster pictures and as live 3D.
 
 ![The four layers at capture height and from 45 degrees above](images/layers.jpg)
 

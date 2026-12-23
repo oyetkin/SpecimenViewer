@@ -2,7 +2,7 @@
 
 `pack360.py` packs turntable / multi-layer specimen scans into a single self-contained HTML viewer (drag to rotate, switch layers, WebXR stereo mode for VR headsets).
 
-**Live demos:** [four layers: real scan, Blender render, wireframe, point cloud](https://oyetkin.github.io/SpecimenViewer/) · [seedling](https://oyetkin.github.io/SpecimenViewer/360_scan_seedling.html) · [purple flower](https://oyetkin.github.io/SpecimenViewer/360_scan_purple_flower.html) · [white flower](https://oyetkin.github.io/SpecimenViewer/360_scan_white_flower.html) · [flower bud](https://oyetkin.github.io/SpecimenViewer/360_scan_flower_bud.html) · [LED](https://oyetkin.github.io/SpecimenViewer/360_scan_led.html)
+**Live demos:** [four layers: real scan, Blender render, wireframe, point cloud](https://oyetkin.github.io/SpecimenViewer/) · [the same with live 3D, for VR](https://oyetkin.github.io/SpecimenViewer/multimodal_vr_app/) · [seedling](https://oyetkin.github.io/SpecimenViewer/360_scan_seedling.html) · [purple flower](https://oyetkin.github.io/SpecimenViewer/360_scan_purple_flower.html) · [white flower](https://oyetkin.github.io/SpecimenViewer/360_scan_white_flower.html) · [flower bud](https://oyetkin.github.io/SpecimenViewer/360_scan_flower_bud.html) · [LED](https://oyetkin.github.io/SpecimenViewer/360_scan_led.html)
 
 ## Requirements
 
@@ -66,6 +66,14 @@ Every viewer has an **Enter VR** button (WebXR, no app needed). Each eye gets a 
 | Panel: layers, swap eyes, depth −/+, size −/+, spin, recenter, reset size, head tracking on/reversed/off (starts reversed; `-head_forward`), exit | Point and pull the trigger | Poke a button with your fingertip, or point and pinch |
 
 VR mode needs HTTPS (GitHub Pages works) or localhost.
+
+## Pictures and live 3D in one VR app
+
+[![Pictures above, live 3D below](multimodal_vr_app/images/pictures_and_live.jpg)](https://oyetkin.github.io/SpecimenViewer/multimodal_vr_app/)
+
+[`multimodal_vr_app/`](multimodal_vr_app/) shows the four layers either as pictures, held on the graphics chip in compressed form, or as a live
+3D object that stands in the room and needs no steps: Gaussian splat, Blender model, wireframe and point cloud.
+**[Open it](https://oyetkin.github.io/SpecimenViewer/multimodal_vr_app/)**.
 
 ## Acknowledgements
 
