@@ -15,6 +15,10 @@
   button:focus-visible, a:focus-visible { outline: 2px solid #7ab8ff; outline-offset: 2px; }
   #modes { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-bottom: 8px; }
   #modes button { text-align: center; }
+  #see { padding: 7px 12px; cursor: pointer; background: rgba(60,60,60,.55); border-radius: 6px; }
+  #see[hidden] { display: none; }
+  #see:has(:disabled) { color: #777; cursor: default; }
+  #see input { accent-color: #e33; margin: 0 6px 0 0; vertical-align: -1px; }
   #nav { position: fixed; top: 10px; left: 10px; display: flex; flex-wrap: wrap; gap: 6px; max-width: 45%; }
   #nav a { color: #ddd; text-decoration: none; background: rgba(60,60,60,.55); border: 1px solid #666; border-radius: 6px; padding: 6px 10px; font-size: 13px; }
   #hud { position: fixed; left: 10px; bottom: 10px; font: 12px ui-monospace, Menlo, Consolas, monospace; color: #bbb; background: rgba(0,0,0,.45); padding: 4px 8px; border-radius: 4px; pointer-events: none; max-width: 70%; }
@@ -24,7 +28,7 @@
 </head>
 <body>
 <canvas id="view"></canvas>
-<div id="side"><div id="modes"><button id="live">Live 3D</button><button id="pics">Pictures</button></div></div>
+<div id="side"><div id="modes"><button id="live">Live 3D</button><button id="pics">Pictures</button></div><label id="see" title="Shows what lies behind the surfaces. Live 3D only." hidden><input type="checkbox" id="through"> Transparent</label></div>
 <nav id="nav"><a href="../index.html">Four layers</a><a href="../360_scan_purple_flower.html">Purple flower scan</a></nav>
 <div id="hud"></div>
 <div id="msg">Loading…</div>

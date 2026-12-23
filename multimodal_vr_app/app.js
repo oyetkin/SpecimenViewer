@@ -11,9 +11,9 @@ export const SCAN = 0, SPLAT = 4;
 export const has = (layer, live) => layer !== (live ? SCAN : SPLAT);
 
 // ---- what is on show. angle: the scan's turntable angle in degrees; elev: degrees above the scan camera.
-export const state = { layer: 1, live: true, angle: 178, elev: 0, zoom: 1, dirty: true, xr: null, headElev: 0 };   // headElev: added by the head's height in VR
-const LOW = -15, HIGH = 90;              // how far the live flower tilts; the pictures have 0 to 90
-const SPLAT_HIGH = 15;                   // the splat falls apart further from the height of its photographs
+export const state = { layer: 1, live: true, angle: 178, elev: 0, zoom: 1, through: false, dirty: true, xr: null, headElev: 0 };   // headElev: added by the head's height in VR
+const LOW = -15, HIGH = 90;              // how far the live flower tilts in VR; on the page it turns right over. The pictures have 0 to 90
+const SPLAT_HIGH = 15;                   // the same for the splat, which falls apart further from the height of its photographs
 let prefer = true;                       // live or pictures, as last chosen: kept while visiting a layer that has one form only
 let glide = null;                        // { layer, live, elev }: on the way to a height that the wanted pictures have
 export let S = null, STEP = 1, gpu = null, L = null;
@@ -23,6 +23,7 @@ export const changed = () => { state.dirty = true; };
 export function turnBy(deg) { state.angle = mod(state.angle + deg, 360); changed(); }
 /** The nearest tilt that a layer can show. */
 function within(layer, live, e) {
+  if (live && !state.xr) return mod(e + 180, 360) - 180;
   if (live) return Math.max(LOW, Math.min(layer === SPLAT ? SPLAT_HIGH : HIGH, e));
   return S && S.layers[layer].vframes === 1 ? 0 : Math.max(0, Math.min(HIGH, e));
 }
@@ -47,6 +48,10 @@ function stepGlide(dt) {
   changed();
 }
 export const wanted = () => glide || state;
+/** Seeing through the surfaces: only for lines and points, and only live, since the pictures are finished drawings. */
+export const lined = layer => layer === 2 || layer === 3;
+export const canSeeThrough = () => lined(wanted().layer) && wanted().live;
+export function seeThrough(on) { state.through = on; mark(); changed(); }
 
 // ---- pictures: columns are scan steps, rows are heights
 export const stepCount = () => S.hAngles.length;
@@ -204,7 +209,7 @@ export function sortSplats(VM) {
 // ---- the page's own view: exactly the scan camera, so pictures and live flower coincide
 const FLIP = new Float32Array([1, 0, 0, 0, 0, -1, 0, 0, 0, 0, -1, 0, 0, 0, 0, 1]);     // x right, y down, z away -> WebGL's eye frame
 /** Lines and points stand on black, as in their pictures. */
-export const ground = () => state.layer === 2 || state.layer === 3 ? [0, 0, 0, 1] : [0.09, 0.09, 0.1, 1];
+export const ground = () => lined(state.layer) ? [0, 0, 0, 1] : [0.09, 0.09, 0.1, 1];
 const ONE = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
 function draw() {
   const gl = gpu.gl, dpr = Math.min(3, devicePixelRatio || 1), w = Math.round(innerWidth * dpr), h = Math.round(innerHeight * dpr);
@@ -217,7 +222,7 @@ function draw() {
     if (!gpu.live) return;
     const M = liveMatrix(state.layer);
     if (state.layer === SPLAT) sortSplats(M4.mul(FLIP, M));
-    gpu.drawLive(state.layer, P, FLIP, M, spinOf(state.layer), [w, h], ONE, D);
+    gpu.drawLive(state.layer, P, FLIP, M, spinOf(state.layer), [w, h], ONE, D, { through: state.through });
   } else if (S) {
     const pic = readyPictures(state.layer, [column(state.angle)], rowOf(state.layer, state.elev));
     if (pic) gpu.drawPicture(pic.store, pic.cols[0], M4.mul(P, FLIP), D);
@@ -228,7 +233,7 @@ const pictureHeight = () => Math.min(innerHeight, innerWidth * 4 / 3) * state.zo
 let lastHud = "";
 function hud() {
   const Y = S && S.layers[state.layer], a = mod(state.angle, 360), part = loaded();
-  let t = state.live ? `${NAMES[state.layer]}, live   ${a.toFixed(1)}°   ${state.elev.toFixed(0)}° up`
+  let t = state.live ? `${NAMES[state.layer]}, live   ${a.toFixed(1)}°   tilt ${state.elev.toFixed(0)}°`
     : `${NAMES[state.layer]}   picture ${column(a) + 1}/${stepCount()}` + (Y.vframes > 1 ? `   ${Y.vAngles[rowOf(state.layer, state.elev)]}° up` : "   one height only");
   if (S && !(PHONE && state.live)) t += settled ? "" : `   pictures ${Math.floor(100 * part)}%`;
   if (t !== lastHud) $("hud").textContent = lastHud = t;
@@ -240,6 +245,7 @@ export function mark() {
     const b = $(id), on = w.live === live;
     b.classList.toggle("on", on); b.setAttribute("aria-pressed", on); b.disabled = !has(w.layer, live);
   }
+  $("see").hidden = !lined(w.layer); $("through").disabled = !canSeeThrough(); $("through").checked = state.through;
 }
 
 let last = 0, hashAt = 0;
@@ -256,7 +262,7 @@ function loop(now) {
   if (!state.dirty) return;
   state.dirty = false;
   draw(); hud();
-  if (now - hashAt > 300) { hashAt = now; history.replaceState(null, "", `#l=${state.layer}&live=${+state.live}&a=${state.angle.toFixed(1)}&e=${state.elev.toFixed(0)}`); }
+  if (now - hashAt > 300) { hashAt = now; history.replaceState(null, "", `#l=${state.layer}&live=${+state.live}&a=${state.angle.toFixed(1)}&e=${state.elev.toFixed(0)}${state.through ? "&t=1" : ""}`); }
 }
 export function resume() { state.xr = null; state.headElev = 0; changed(); requestAnimationFrame(loop); }
 
@@ -286,6 +292,7 @@ addEventListener("keydown", e => {
   const k = e.shiftKey ? 5 : 1, up = state.live ? 1 : 5;
   if (e.key >= "1" && e.key <= "5") show(+e.key - 1);
   else if (e.key === "l" || e.key === "L") show(wanted().layer, !wanted().live);
+  else if (e.key === "t" || e.key === "T") { if (canSeeThrough()) seeThrough(!state.through); }
   else if (e.key === "ArrowRight") turnBy(STEP * k);
   else if (e.key === "ArrowLeft") turnBy(-STEP * k);
   else if (e.key === "ArrowUp") { tiltTo(state.elev + up * k); plan(); }
@@ -316,13 +323,14 @@ async function loadLive() {
 }
 async function start() {
   gpu = new Gpu(canvas);
-  NAMES.forEach((n, i) => { const b = document.createElement("button"); b.className = "layer"; b.textContent = `${i + 1}  ${n}`; b.onclick = () => show(i); $("side").append(b); });
+  NAMES.forEach((n, i) => { const b = document.createElement("button"); b.className = "layer"; b.textContent = `${i + 1}  ${n}`; b.onclick = () => show(i); $("side").insertBefore(b, $("see")); });
+  $("through").onchange = e => seeThrough(e.target.checked);
   $("live").onclick = () => show(wanted().layer, true);
   $("pics").onclick = () => show(wanted().layer, false);
   const h = new URLSearchParams(location.hash.slice(1)), num = (k, lo, hi, d) => h.has(k) && isFinite(+h.get(k)) ? Math.max(lo, Math.min(hi, +h.get(k))) : d;
   const layer = Math.round(num("l", 0, 4, 1)), live = h.get("live") !== "0";
   prefer = live;
-  Object.assign(state, { layer, live: has(layer, live) ? live : !live, angle: num("a", 0, 360, 178), elev: num("e", LOW, HIGH, 20) });
+  Object.assign(state, { layer, live: has(layer, live) ? live : !live, angle: num("a", 0, 360, 178), elev: num("e", -180, 180, 20), through: h.get("t") === "1" });
   const pictures = await fetch("data/pictures.json").then(r => r.json());
   pictures.layers.forEach(Y => { if (Y.kind === "webp") Y.tileBytes = 31e6; });
   STEP = pictures.step; S = pictures;
