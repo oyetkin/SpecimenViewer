@@ -1,0 +1,4 @@
+# also inside the ZIP files
+files/*.obj
+files/*.mtl
+files/*.png
