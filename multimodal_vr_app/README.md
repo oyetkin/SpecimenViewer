@@ -2,23 +2,24 @@
 
 **[Open the app](https://oyetkin.github.io/SpecimenViewer/multimodal_vr_app/)** in the Quest browser and press *Enter VR*, or look at it on a computer.
 
-The [four layers](../four_layer/) of the purple flower, each in two forms that can be switched at any moment:
+The [four layers](../four_layer/) of the purple flower and a Gaussian splat, in two forms:
 
 - **Pictures**: the photographs and renders themselves, at full size, kept on the graphics chip in the form it reads directly.
 - **Live 3D**: the same thing as an object, drawn fresh for each eye in every frame. Nothing steps when the head moves.
 
 ![Pictures above, live 3D below](images/pictures_and_live.jpg)
 
-*Top: pictures. Bottom: live 3D from the same camera. Left to right: real scan, Blender render, wireframe, point cloud.*
+*Top: pictures. Bottom: live 3D from the same camera. Left to right: real scan above the Gaussian splat trained on it, then Blender render, wireframe, point cloud.*
 
 | Layer | As pictures | Live |
 |---|---|---|
-| 1 Real scan | 256 photographs, one height | The [Gaussian splat trained on those photographs](../gaussian_splatting/), 41,000 splats |
+| 1 Real scan | 256 photographs, one height | None: *Live 3D* is grey |
 | 2 Blender render | 256 around × 19 heights | The [Blender model](../blender_model/) itself, 168,000 triangles, with the scan's lamps |
 | 3 Wireframe | 256 × 19 | 37,000 line segments |
 | 4 Point cloud | 256 × 19 | 23,000 points |
+| 5 Gaussian splat | None: *Pictures* is grey | [Trained on the photographs of layer 1](../gaussian_splatting/), 41,000 splats |
 
-Only layer 1 comes from photographs alone. Layers 2 to 4 come from the fitted model, in which the throat and the table are assumed.
+Layers 1 and 5 come from photographs alone. Layers 2 to 4 come from the fitted model, in which the throat and the table are assumed.
 
 ## In VR
 
@@ -39,7 +40,7 @@ Pictures start with eyes swapped and head tracking reversed, like the other view
 round: the left eye then gets the view from further left, and the pictures turn the way the live flower does. The live flower has no such
 settings, because each eye simply looks at an object in the room. The caption shows the frame rate.
 
-On a computer: drag, arrow keys, wheel to zoom, 1 to 4 for the layer, L for live or pictures.
+On a computer: drag, arrow keys, wheel to zoom, 1 to 5 for the layer, L for live or pictures.
 
 ## How the pictures fit
 
@@ -97,12 +98,13 @@ show as a pale halo. Taking out the pale splats instead made the petals transpar
 
 *Top: the splat on black, with its halo. Middle: pale splats removed. Bottom: with the backdrop, as used.*
 
-**Limits.** The photographs were all taken from one height, so the splat gets rough when seen from above; the model does not. The putty is cut off at the lower
+**Limits.** The photographs were all taken from one height, so the splat falls apart when seen from above. It therefore tilts only from
+15° below to 15° above that height; the model goes up to 90°. In VR you can still lean over the splat and see it break up. The putty is cut off at the lower
 edge of the photographs in VR.
 
 ## What was tested
 
-In desktop Chromium with software graphics: every layer in both forms, ASTC and BC7. In an emulated headset ([IWER](https://github.com/meta-quest/immersive-web-emulation-runtime)):
+In desktop Chromium with software graphics: every layer in each of its forms, ASTC and BC7. In an emulated headset ([IWER](https://github.com/meta-quest/immersive-web-emulation-runtime)):
 layer buttons, panel, thumbstick, grabbing, head tracking, and gliding down to the scan's height. **Not tested on a real Quest 2**, so
 the frame rate and whether its browser grants 1.4 GB are open questions. `?mb=800` at the end of the address sets a smaller budget, `?scale=1.3` a sharper picture in the headset.
 

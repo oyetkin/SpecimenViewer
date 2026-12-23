@@ -71,8 +71,8 @@ VR mode needs HTTPS (GitHub Pages works) or localhost.
 
 [![Pictures above, live 3D below](multimodal_vr_app/images/pictures_and_live.jpg)](https://oyetkin.github.io/SpecimenViewer/multimodal_vr_app/)
 
-[`multimodal_vr_app/`](multimodal_vr_app/) shows the four layers either as pictures, held on the graphics chip in compressed form, or as a live
-3D object that stands in the room and needs no steps: Gaussian splat, Blender model, wireframe and point cloud.
+[`multimodal_vr_app/`](multimodal_vr_app/) shows the four layers as pictures, held on the graphics chip in compressed form, and the Blender model,
+wireframe, point cloud and a Gaussian splat of the scan as live 3D objects that stand in the room and need no steps.
 **[Open it](https://oyetkin.github.io/SpecimenViewer/multimodal_vr_app/)**.
 
 ## Acknowledgements

@@ -1,5 +1,5 @@
 // VR: the specimen stands 1.2 m ahead, in the same place whether it is a pair of pictures or the live flower.
-import { state, S, STEP, L, gpu, NAMES, LIVE_NAMES, turnBy, tiltTo, show, plan, wanted, tick, uploadSome, loaded, column, rowOf, stepCount,
+import { state, S, STEP, L, gpu, NAMES, SPLAT, has, turnBy, tiltTo, show, plan, wanted, tick, uploadSome, loaded, column, rowOf, stepCount,
   readyPictures, liveMatrix, spinOf, sortSplats, lensDistance, resume, mark, ground } from "./app.js";
 import { M4 } from "./gpu.js";
 
@@ -37,8 +37,8 @@ function eyeRoll(col, row) {
 // ---- buttons
 const live = () => wanted().live;
 const PANEL = [
-  { t: "Live 3D", act: () => show(wanted().layer, true), on: live },
-  { t: "Pictures", act: () => show(wanted().layer, false), on: () => !live() },
+  { t: "Live 3D", act: () => show(wanted().layer, true), on: live, dim: () => !has(wanted().layer, true) },
+  { t: "Pictures", act: () => show(wanted().layer, false), on: () => !live(), dim: () => !has(wanted().layer, false) },
   { t: "◀ Layer", act: () => nextLayer(-1) },
   { t: "Layer ▶", act: () => nextLayer(1) },
   { t: "Swap eyes", act: () => { xr.swap = !xr.swap; }, on: () => xr.swap, dim: live },
@@ -56,7 +56,7 @@ const PANEL = [
 ];
 const side = () => NAMES.map((t, i) => ({ t, act: () => show(i), on: () => wanted().layer === i }));
 const PAGES = LINKS.map(([t, url]) => ({ t, act: () => { location.href = url; } }));
-const nextLayer = d => show((wanted().layer + d + 4) % 4);
+const nextLayer = d => show((wanted().layer + d + NAMES.length) % NAMES.length);
 const size = f => { xr.scale = Math.max(MIN, Math.min(MAX, f)); };
 
 /** A board of buttons: canvas, texture and the hit test. */
@@ -108,7 +108,7 @@ function quads() {
     handle: { c: V.add(panel, V.mul(pv, ph / 2 + 0.02)), u: r, v: pv, w: 0.18, h: 0.028, tex: xr.grey },
     pages: { c: V.sub(panel, V.mul(r, 0.15 + 0.015 + 0.055)), u: r, v: pv, w: 0.11, h: ph, board: xr.pages },
     label: { c: V.add(photo, [0, -h / 2 - 0.06 - (state.live ? 0.13 * xr.scale : 0), 0]), u: r, v: up, w: 0.8, h: 0.06, tex: xr.labelTex },
-    side: { c: V.add(photo, V.mul(r, w / 2 + 0.03 + 0.15)), u: r, v: up, w: 0.3, h: 0.35, board: xr.side },
+    side: { c: V.add(photo, V.mul(r, w / 2 + 0.03 + 0.15)), u: r, v: up, w: 0.3, h: 0.0875 * NAMES.length, board: xr.side },
   };
   for (const b of [q.panel, q.pages, q.side]) b.tex = b.board.tex;
   return [q.panel, q.handle, q.pages, q.label, q.side];
@@ -127,7 +127,7 @@ function roomMatrix() {
 }
 function caption() {
   const part = loaded(), Y = S.layers[state.layer], a = ((state.angle % 360) + 360) % 360;
-  const what = state.live ? `${LIVE_NAMES[state.layer]}, live   ${a.toFixed(0)}°   ${state.elev.toFixed(0)}° up`
+  const what = state.live ? `${NAMES[state.layer]}, live   ${a.toFixed(0)}°   ${state.elev.toFixed(0)}° up`
     : `${NAMES[state.layer]}   ${a.toFixed(0)}°   ${Y.vAngles[rowOf(state.layer, viewElev())]}° up   depth ${xr.depth.toFixed(0)}°`;
   const t = `${what}   ${xr.fps} fps   ✥ move` + (part < 0.999 && !state.live ? `   ${Math.floor(part * 100)}%` : "");
   if (t === xr.caption) return;
@@ -250,7 +250,7 @@ function vrFrame(now, frame) {
   for (const c of xr.cursors) list.push({ c, u: r, v: up, w: 0.012, h: 0.012, tex: xr.white });
   gpu.setQuads(list);
   const room = roomMatrix(), M = state.live && gpu.live ? M4.mul(room, liveMatrix(state.layer)) : null;
-  if (M && state.layer === 0) sortSplats(M4.mul(pose.transform.inverse.matrix, M));
+  if (M && state.layer === SPLAT) sortSplats(M4.mul(pose.transform.inverse.matrix, M));
   const pics = state.live ? null : eyePictures();
   pose.views.forEach((view, i) => {
     const vp = out.getViewport(view), eye = view.eye === "right" ? 1 : view.eye === "left" ? 0 : Math.min(i, 1);
