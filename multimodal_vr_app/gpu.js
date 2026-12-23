@@ -261,17 +261,17 @@ export class Gpu {
     gl.bindBuffer(gl.ARRAY_BUFFER, sp.colour); gl.bufferData(gl.ARRAY_BUFFER, colour, gl.DYNAMIC_DRAW);
     sp.shown = order.length;
   }
-  /** what: 0 splats of the photographs, 1 mesh, 2 wireframe, 3 points. V, P: eye and lens; M: the flower's place;
+  /** what: 1 mesh, 2 wireframe, 3 points, 4 splats (numbered as the layers). V, P: eye and lens; M: the flower's place;
    *  spin: its turntable angle; view: the eye's picture size in pixels. room: where the scan camera stands. from: how far
    *  the viewer is from the axis, in rig units. cut: the putty ends this far below the axis. */
   drawLive(what, P, V, M, spin, view, room, D, from = D, cut = 99) {
     // The scan's own backdrop stands behind the two natural-looking ones, as in the pictures. The splat needs it: its
     // soft edges were trained against it and look like a pale halo on black.
-    if (what < 2) this.drawPicture(this.live.card, 0, M4.mul(M4.mul(P, V), room), D, 0, D + 1.7, (from + 1.7) / from);
+    if (what === 1 || what === 4) this.drawPicture(this.live.card, 0, M4.mul(M4.mul(P, V), room), D, 0, D + 1.7, (from + 1.7) / from);
     const gl = this.gl, live = this.live, VM = M4.mul(V, M), VPM = M4.mul(P, VM);
     const unit = Math.hypot(M[0], M[1], M[2]), perUnit = unit * P[5] * view[1] / 2;      // pixels per rig unit at distance 1
     const eye = M4.apply(M4.rigidInverse(VM), [0, 0, 0]);
-    if (what === 0) {
+    if (what === 4) {
       const u = this.use("splat"), sp = live.splat;
       if (!sp.shown) return;
       gl.uniform1f(u.cut, cut); gl.uniformMatrix4fv(u.VM, false, VM); gl.uniformMatrix4fv(u.P, false, P); gl.uniform2f(u.view, ...view);

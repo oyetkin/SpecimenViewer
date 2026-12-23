@@ -1,30 +1,40 @@
-// The purple flower in four layers, each as pictures (every scan step, on 19 heights) and as a live 3D object.
+// The purple flower: the scan as photographs, the model in three layers, each as pictures (every scan step, on 19 heights)
+// and as a live 3D object, and the Gaussian splat trained on the photographs, live only.
 import { Gpu, M4, specimenMatrix } from "./gpu.js";
 import { startVR } from "./vr.js";
 
 const $ = id => document.getElementById(id);
 const canvas = $("view"), query = new URLSearchParams(location.search);
-export const NAMES = ["Real scan", "Blender render", "Wireframe", "Point cloud"];
-export const LIVE_NAMES = ["Splat of the scan", "Model", "Wireframe", "Point cloud"];
+export const NAMES = ["Real scan", "Blender render", "Wireframe", "Point cloud", "Gaussian splat"];
+export const SCAN = 0, SPLAT = 4;
+/** The scan is photographs only, the splat is live only; the others come in both forms. */
+export const has = (layer, live) => layer !== (live ? SCAN : SPLAT);
 
 // ---- what is on show. angle: the scan's turntable angle in degrees; elev: degrees above the scan camera.
 export const state = { layer: 1, live: true, angle: 178, elev: 0, zoom: 1, dirty: true, xr: null, headElev: 0 };   // headElev: added by the head's height in VR
 const LOW = -15, HIGH = 90;              // how far the live flower tilts; the pictures have 0 to 90
+const SPLAT_HIGH = 15;                   // the splat falls apart further from the height of its photographs
+let prefer = true;                       // live or pictures, as last chosen: kept while visiting a layer that has one form only
 let glide = null;                        // { layer, live, elev }: on the way to a height that the wanted pictures have
 export let S = null, STEP = 1, gpu = null, L = null;
 const mod = (a, n) => ((a % n) + n) % n;
 export const changed = () => { state.dirty = true; };
 
 export function turnBy(deg) { state.angle = mod(state.angle + deg, 360); changed(); }
+/** The nearest tilt that a layer can show. */
+function within(layer, live, e) {
+  if (live) return Math.max(LOW, Math.min(layer === SPLAT ? SPLAT_HIGH : HIGH, e));
+  return S && S.layers[layer].vframes === 1 ? 0 : Math.max(0, Math.min(HIGH, e));
+}
 export function tiltTo(e) {
   glide = null;
-  state.elev = Math.max(state.live ? LOW : 0, Math.min(HIGH, e));
-  if (!state.live && S && S.layers[state.layer].vframes === 1) state.elev = 0;
+  state.elev = within(state.layer, state.live, e);
   changed();
 }
-/** Show a layer as pictures or live. If its pictures lack the current height, go there first, then switch. */
-export function show(layer, live = state.live) {
-  const goal = live ? state.elev : S && S.layers[layer].vframes === 1 ? 0 : Math.max(0, Math.min(HIGH, state.elev));
+/** Show a layer, as pictures or live if that is asked for. If it lacks the current height, go there first, then switch. */
+export function show(layer, live = prefer) {
+  if (has(layer, live)) prefer = live; else live = !live;
+  const goal = within(layer, live, state.elev);
   glide = Math.abs(goal - state.elev) > 0.5 ? { layer, live, elev: goal } : null;
   if (!glide) Object.assign(state, { layer, live, elev: goal });
   mark(); changed(); plan();
@@ -173,10 +183,10 @@ export function readyPictures(layer, cols, row) {
 // ---- where the live flower stands: photograph i has the turntable at (255 - i) steps
 export function spinOf(what) {
   const last = (stepCount() - 1) * STEP;
-  if (what !== 0) return last - state.angle;
+  if (what !== SPLAT) return last - state.angle;
   return last - state.angle + (stepCount() - 1) / 2 * (360 / L.splat_rig.per_turn_refined - STEP);   // the splat found its own step
 }
-export const liveMatrix = what => specimenMatrix(what === 0 ? L.splat_rig : L.rig, spinOf(what), state.elev);
+export const liveMatrix = what => specimenMatrix(what === SPLAT ? L.splat_rig : L.rig, spinOf(what), state.elev);
 export const lensDistance = () => 1 / Math.tan(L.rig.fov_deg * Math.PI / 360);
 
 let sorter = null, sorting = false, lastSort = null;
@@ -194,7 +204,7 @@ export function sortSplats(VM) {
 // ---- the page's own view: exactly the scan camera, so pictures and live flower coincide
 const FLIP = new Float32Array([1, 0, 0, 0, 0, -1, 0, 0, 0, 0, -1, 0, 0, 0, 0, 1]);     // x right, y down, z away -> WebGL's eye frame
 /** Lines and points stand on black, as in their pictures. */
-export const ground = () => state.layer > 1 ? [0, 0, 0, 1] : [0.09, 0.09, 0.1, 1];
+export const ground = () => state.layer === 2 || state.layer === 3 ? [0, 0, 0, 1] : [0.09, 0.09, 0.1, 1];
 const ONE = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
 function draw() {
   const gl = gpu.gl, dpr = Math.min(3, devicePixelRatio || 1), w = Math.round(innerWidth * dpr), h = Math.round(innerHeight * dpr);
@@ -206,7 +216,7 @@ function draw() {
   if (state.live) {
     if (!gpu.live) return;
     const M = liveMatrix(state.layer);
-    if (state.layer === 0) sortSplats(M4.mul(FLIP, M));
+    if (state.layer === SPLAT) sortSplats(M4.mul(FLIP, M));
     gpu.drawLive(state.layer, P, FLIP, M, spinOf(state.layer), [w, h], ONE, D);
   } else if (S) {
     const pic = readyPictures(state.layer, [column(state.angle)], rowOf(state.layer, state.elev));
@@ -218,7 +228,7 @@ const pictureHeight = () => Math.min(innerHeight, innerWidth * 4 / 3) * state.zo
 let lastHud = "";
 function hud() {
   const Y = S && S.layers[state.layer], a = mod(state.angle, 360), part = loaded();
-  let t = state.live ? `${LIVE_NAMES[state.layer]}, live   ${a.toFixed(1)}°   ${state.elev.toFixed(0)}° up`
+  let t = state.live ? `${NAMES[state.layer]}, live   ${a.toFixed(1)}°   ${state.elev.toFixed(0)}° up`
     : `${NAMES[state.layer]}   picture ${column(a) + 1}/${stepCount()}` + (Y.vframes > 1 ? `   ${Y.vAngles[rowOf(state.layer, state.elev)]}° up` : "   one height only");
   if (S && !(PHONE && state.live)) t += settled ? "" : `   pictures ${Math.floor(100 * part)}%`;
   if (t !== lastHud) $("hud").textContent = lastHud = t;
@@ -226,7 +236,10 @@ function hud() {
 export function mark() {
   const w = wanted();
   document.querySelectorAll("#side .layer").forEach((b, i) => { b.classList.toggle("on", i === w.layer); b.setAttribute("aria-pressed", i === w.layer); });
-  for (const [id, on] of [["live", w.live], ["pics", !w.live]]) { $(id).classList.toggle("on", on); $(id).setAttribute("aria-pressed", on); }
+  for (const [id, live] of [["live", true], ["pics", false]]) {
+    const b = $(id), on = w.live === live;
+    b.classList.toggle("on", on); b.setAttribute("aria-pressed", on); b.disabled = !has(w.layer, live);
+  }
 }
 
 let last = 0, hashAt = 0;
@@ -271,7 +284,7 @@ canvas.addEventListener("wheel", e => { e.preventDefault(); zoom(state.zoom * Ma
 addEventListener("keydown", e => {
   if (e.ctrlKey || e.metaKey || e.altKey) return;
   const k = e.shiftKey ? 5 : 1, up = state.live ? 1 : 5;
-  if (e.key >= "1" && e.key <= "4") show(+e.key - 1);
+  if (e.key >= "1" && e.key <= "5") show(+e.key - 1);
   else if (e.key === "l" || e.key === "L") show(wanted().layer, !wanted().live);
   else if (e.key === "ArrowRight") turnBy(STEP * k);
   else if (e.key === "ArrowLeft") turnBy(-STEP * k);
@@ -307,11 +320,13 @@ async function start() {
   $("live").onclick = () => show(wanted().layer, true);
   $("pics").onclick = () => show(wanted().layer, false);
   const h = new URLSearchParams(location.hash.slice(1)), num = (k, lo, hi, d) => h.has(k) && isFinite(+h.get(k)) ? Math.max(lo, Math.min(hi, +h.get(k))) : d;
-  Object.assign(state, { layer: Math.round(num("l", 0, 3, 1)), live: h.get("live") !== "0", angle: num("a", 0, 360, 178), elev: num("e", LOW, HIGH, 20) });
+  const layer = Math.round(num("l", 0, 4, 1)), live = h.get("live") !== "0";
+  prefer = live;
+  Object.assign(state, { layer, live: has(layer, live) ? live : !live, angle: num("a", 0, 360, 178), elev: num("e", LOW, HIGH, 20) });
   const pictures = await fetch("data/pictures.json").then(r => r.json());
   pictures.layers.forEach(Y => { if (Y.kind === "webp") Y.tileBytes = 31e6; });
   STEP = pictures.step; S = pictures;
-  if (!state.live) tiltTo(state.elev);
+  tiltTo(state.elev);
   mark();
   await loadLive();
   setupRings(); plan();
