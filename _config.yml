@@ -10,3 +10,4 @@ exclude:
   - examples/360_scan_flower_bud
   - examples/360_scan_led
   - examples/2018_heart
+  - polyjet_print/files
