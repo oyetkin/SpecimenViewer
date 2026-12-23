@@ -59,19 +59,19 @@ const SHADERS = {
       o=vec4(srgb(c*(gl_FrontFacing?outer:inner)),1.); }`],
   // ---- fills the depth only, so that lines and points behind a surface are hidden
   depth: [`in vec3 pos; uniform mat4 VPM; out float low; void main(){ low=pos.y; gl_Position=VPM*vec4(pos,1.); }`, `in float low; uniform float cut; out vec4 o; void main(){ if(low>cut) discard; o=vec4(0.); }`],
-  lines: [`in vec3 a, b; in vec4 col; uniform mat4 VPM; uniform vec3 eye; uniform vec2 view; uniform float perUnit, width, cut; out vec4 c; out float across, half_;
+  lines: [`in vec3 a, b; in vec4 col; uniform mat4 VPM; uniform vec3 eye; uniform vec2 view; uniform float perUnit, width, cut, fade; out vec4 c; out float across, half_;
     void main(){ bool end=gl_VertexID>=2; float side=(gl_VertexID&1)==0?-1.:1.;
       vec4 A=VPM*vec4(a+normalize(eye-a)*0.008,1.), B=VPM*vec4(b+normalize(eye-b)*0.008,1.);
       vec2 d=(B.xy/B.w-A.xy/A.w)*view; float l=length(d); d=l>1e-4?d/l:vec2(1.,0.);
-      vec4 q=end?B:A; float w=width*perUnit/q.w, h=max(w,1.0)*0.5; c=vec4(col.rgb,min(1.,0.35+0.65*w));
+      vec4 q=end?B:A; float w=width*perUnit/q.w, h=max(w,1.0)*0.5; c=vec4(col.rgb,min(1.,0.35+0.65*w)*fade);
       vec2 off=(vec2(-d.y,d.x)*side*(h+0.75)+d*(end?0.4:-0.4)*h)*2./view; across=side*(h+0.75); half_=h;
       gl_Position=max(a.y,b.y)>cut?vec4(2.,2.,2.,1.):q+vec4(off*q.w,0.,0.); }`,
     `in vec4 c; in float across, half_; out vec4 o; void main(){ float k=clamp(half_+0.5-abs(across),0.,1.); if(k<=0.) discard; o=vec4(c.rgb,k*c.a); }`],
-  points: [`in vec3 pos; in vec4 nor, col0, col1; uniform mat4 VPM; uniform vec3 eye; uniform float perUnit, width, cut; out vec3 c; out float r;
+  points: [`in vec3 pos; in vec4 nor, col0, col1; uniform mat4 VPM; uniform vec3 eye; uniform float perUnit, width, cut, fade; out vec3 c; out float r;
     void main(){ vec3 v=normalize(eye-pos); bool front=dot(nor.xyz,v)>0.; c=front?col0.rgb:col1.rgb;
-      gl_Position=VPM*vec4(pos+v*0.012,1.); if(pos.y>cut||(!front&&nor.w>0.5)) gl_Position=vec4(2.,2.,2.,1.);
+      gl_Position=VPM*vec4(pos+v*0.012,1.); if(pos.y>cut||(!front&&nor.w>0.5&&fade==1.)) gl_Position=vec4(2.,2.,2.,1.);
       r=max(1.2,width*perUnit/gl_Position.w); gl_PointSize=r+1.; }`,
-    `in vec3 c; in float r; out vec4 o; void main(){ float d=length(gl_PointCoord-0.5)*(r+1.); float k=clamp(r*0.5+0.5-d,0.,1.); if(k<=0.) discard; o=vec4(c,k); }`],
+    `in vec3 c; in float r; uniform float fade; out vec4 o; void main(){ float d=length(gl_PointCoord-0.5)*(r+1.); float k=clamp(r*0.5+0.5-d,0.,1.); if(k<=0.) discard; o=vec4(c,k*fade); }`],
   // ---- splats: each a soft ellipse, drawn far to near
   splat: [`in uint id; in vec4 col; uniform highp usampler2D data; uniform mat4 VM, P; uniform vec2 view; uniform float cut; out vec2 q; out vec4 c;
     void main(){ int k=int(id)*2; uvec4 a=texelFetch(data,ivec2(k&2047,k>>11),0), b=texelFetch(data,ivec2((k+1)&2047,k>>11),0);
@@ -263,8 +263,9 @@ export class Gpu {
   }
   /** what: 1 mesh, 2 wireframe, 3 points, 4 splats (numbered as the layers). V, P: eye and lens; M: the flower's place;
    *  spin: its turntable angle; view: the eye's picture size in pixels. room: where the scan camera stands. from: how far
-   *  the viewer is from the axis, in rig units. cut: the putty ends this far below the axis. */
-  drawLive(what, P, V, M, spin, view, room, D, from = D, cut = 99) {
+   *  the viewer is from the axis, in rig units. cut: the putty ends this far below the axis. through: lines and points also
+   *  show, fainter, where a surface hides them. */
+  drawLive(what, P, V, M, spin, view, room, D, { from = D, cut = 99, through = false } = {}) {
     // The scan's own backdrop stands behind the two natural-looking ones, as in the pictures. The splat needs it: its
     // soft edges were trained against it and look like a pale halo on black.
     if (what === 1 || what === 4) this.drawPicture(this.live.card, 0, M4.mul(M4.mul(P, V), room), D, 0, D + 1.7, (from + 1.7) / from);
@@ -289,19 +290,24 @@ export class Gpu {
       gl.bindVertexArray(live.mesh); gl.drawElements(gl.TRIANGLES, live.triangles, gl.UNSIGNED_INT, 0); gl.bindVertexArray(null);
       return;
     }
-    let u = this.use("depth");
+    const marks = fade => {
+      const u = this.use(what === 2 ? "lines" : "points");
+      gl.uniform1f(u.cut, cut); gl.uniformMatrix4fv(u.VPM, false, VPM); gl.uniform3f(u.eye, ...eye); gl.uniform1f(u.perUnit, perUnit);
+      gl.uniform2f(u.view, ...view); gl.uniform1f(u.fade, fade);
+      gl.uniform1f(u.width, what === 2 ? 1.1 / 280 : 1.8 / 280);            // as wide as in the pictures, which have 280 pixels a unit
+      gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+      if (what === 2) { gl.bindVertexArray(live.lineArray); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, live.lines); }
+      else { gl.bindVertexArray(live.pointArray); gl.drawArrays(gl.POINTS, 0, live.points); }
+      gl.disable(gl.BLEND);
+    };
+    if (through) { gl.depthMask(false); marks(0.4); gl.depthMask(true); }    // everything faintly, then what is in front on top
+    const u = this.use("depth");
     gl.uniform1f(u.cut, cut); gl.uniformMatrix4fv(u.VPM, false, VPM);
     gl.colorMask(false, false, false, false); gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(1.5, 4);
     gl.bindVertexArray(live.mesh); gl.drawElements(gl.TRIANGLES, live.triangles, gl.UNSIGNED_INT, 0);
     gl.colorMask(true, true, true, true); gl.disable(gl.POLYGON_OFFSET_FILL);
-    u = this.use(what === 2 ? "lines" : "points");
-    gl.uniform1f(u.cut, cut); gl.uniformMatrix4fv(u.VPM, false, VPM); gl.uniform3f(u.eye, ...eye); gl.uniform1f(u.perUnit, perUnit);
-    gl.uniform2f(u.view, ...view);
-    gl.uniform1f(u.width, what === 2 ? 1.1 / 280 : 1.8 / 280);              // as wide as in the pictures, which have 280 pixels a unit
-    gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
-    if (what === 2) { gl.bindVertexArray(live.lineArray); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, live.lines); }
-    else { gl.bindVertexArray(live.pointArray); gl.drawArrays(gl.POINTS, 0, live.points); }
-    gl.disable(gl.BLEND); gl.bindVertexArray(null);
+    marks(1);
+    gl.bindVertexArray(null);
   }
 
   // ---- flat things in the room: [{ c, u, v, w, h, tex }]

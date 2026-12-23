@@ -30,6 +30,7 @@ Layers 1 and 5 come from photographs alone. Layers 2 to 4 come from the fitted m
 | Action | Controllers | Hands |
 |---|---|---|
 | Live 3D or pictures | Panel, or press the thumbstick | Panel |
+| Transparent lines and points | Button under the layer names | Same |
 | Change layer | Names beside the flower, panel, or A / X | Same, by pinch or poke |
 | Turn and tilt | Hold trigger or grip and move, or thumbstick | Pinch and move |
 | Resize | Both triggers, pull apart | Both hands |
@@ -40,7 +41,15 @@ Pictures start with eyes swapped and head tracking reversed, like the other view
 round: the left eye then gets the view from further left, and the pictures turn the way the live flower does. The live flower has no such
 settings, because each eye simply looks at an object in the room. The caption shows the frame rate.
 
-On a computer: drag, arrow keys, wheel to zoom, 1 to 5 for the layer, L for live or pictures.
+On a computer: drag, arrow keys, wheel to zoom, 1 to 5 for the layer, L for live or pictures, T for transparent.
+The live flower can be tilted without limit there, right over the top and from below. In VR it stops at 15° below and 90° above.
+
+**Transparent** (off at the start) is for the live wireframe and point cloud: what a surface would hide shows through, fainter.
+The pictures are finished drawings, so the box is grey there.
+
+![Wireframe and point cloud, each without and with Transparent](images/transparent.jpg)
+
+*Wireframe and point cloud, each without and with Transparent. Generated from the model.*
 
 ## How the pictures fit
 
@@ -98,8 +107,8 @@ show as a pale halo. Taking out the pale splats instead made the petals transpar
 
 *Top: the splat on black, with its halo. Middle: pale splats removed. Bottom: with the backdrop, as used.*
 
-**Limits.** The photographs were all taken from one height, so the splat falls apart when seen from above. It therefore tilts only from
-15° below to 15° above that height; the model goes up to 90°. In VR you can still lean over the splat and see it break up. The putty is cut off at the lower
+**Limits.** The photographs were all taken from one height, so the splat falls apart when seen from above or below. In VR
+it tilts only 15° either way; on a computer it tilts freely, to see how it breaks up. The putty of the model is hollow underneath. The putty is cut off at the lower
 edge of the photographs in VR.
 
 ## What was tested
