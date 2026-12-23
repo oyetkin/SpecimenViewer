@@ -20,7 +20,8 @@ def light(name, pos, size, power):
     ob.rotation_euler = Vector(pos).to_track_quat("Z", "Y").to_euler()
 
 
-def scene(obj, size, samples):
+def scene(obj, size, samples, height=50):
+    """height: of the print in mm; it is drawn enlarged to 50."""
     bpy.ops.wm.read_factory_settings(use_empty=True)
     sc = bpy.context.scene
     bpy.ops.wm.obj_import(filepath=os.path.join(HERE, "files", obj), forward_axis="Y", up_axis="Z")
@@ -33,7 +34,7 @@ def scene(obj, size, samples):
             pr.inputs["Roughness"].default_value = 0.4
         if ob.name.startswith("Clear"):                         # the resin is bonded to the flower, so there is no
             bpy.data.objects.remove(ob)                         # inner surface to see: draw the plain block instead
-            bpy.ops.wm.stl_import(filepath=os.path.join(HERE, "files/flower_in_block_outside.stl"))
+            bpy.ops.wm.stl_import(filepath=os.path.join(HERE, "files", obj.replace(".obj", "_outside.stl")))
             g = bpy.data.materials.new("Resin")
             g.use_nodes = True
             pr = g.node_tree.nodes["Principled BSDF"]
@@ -41,6 +42,8 @@ def scene(obj, size, samples):
             pr.inputs["Transmission Weight"].default_value = 1.0
             pr.inputs["IOR"].default_value = 1.5
             bpy.context.object.data.materials.append(g)
+    for ob in sc.objects:
+        ob.scale = [v * 50 / height for v in ob.scale]
     bpy.ops.mesh.primitive_plane_add(size=2000, location=(0, 0, -0.05))
     m = bpy.data.materials.new("Table")
     m.use_nodes = True
@@ -81,7 +84,8 @@ def shoot(sc, angle, elev, path, dist=215, aim=24):
 if __name__ == "__main__":
     out = sys.argv[1] if len(sys.argv) > 1 else os.path.join(HERE, "images")
     size, samples = (int(sys.argv[2]), int(sys.argv[3])) if len(sys.argv) > 3 else (900, 96)
-    for obj, tag in (("flower_bare.obj", "bare"), ("flower_in_block.obj", "block")):
-        sc = scene(obj, size, samples)
+    for obj, tag, height in (("flower_bare.obj", "bare", 50), ("flower_in_block.obj", "block", 50),
+                             ("flower_in_block_20mm.obj", "block20", 20), ("flower_in_block_10mm.obj", "block10", 10)):
+        sc = scene(obj, size, samples, height)
         for i, (a, e) in enumerate(((-70, 18), (30, 12), (-70, 60))):
             shoot(sc, a, e, os.path.join(out, f"{tag}_{i}.png"))
