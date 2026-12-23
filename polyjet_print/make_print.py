@@ -1,14 +1,15 @@
 """Turn the Blender flower into closed solids that a full-colour PolyJet printer can make.
 
     pip install bpy numpy scipy pillow manifold3d
-    python make_print.py            # writes files/flower_bare.* and files/flower_in_block.*
+    python make_print.py            # writes files/flower_bare.* and files/flower_in_block*.*
 
 The Blender model is made of sheets without thickness. Every sheet is thickened, every tube is
 capped, and all parts are merged into one closed solid. The texture coordinates survive the merge,
 so the paint is the paint of the Blender model, collected in one texture (files/flower_color.png).
 
     bare    50 mm high, walls of 1 mm and stamens of 1.5 mm, because it has to survive handling
-    block   a clear 40 x 40 x 50 mm block with the flower inside; petals of 1 mm (thinner ones print see-through), finer stamens
+    block   a clear 40 x 40 x 50 mm block with the flower inside; petals of 1 mm (thinner ones print see-through), finer stamens;
+            also as blocks 20 and 10 mm high, with thinner petals
 """
 import argparse
 import os
@@ -22,9 +23,12 @@ from PIL import Image
 HERE = os.path.dirname(os.path.abspath(__file__))
 HEIGHT = 50.0                   # mm, finished height of either version
 PUTTY_CUT = -2.45               # model mm: the putty is cut flat here
-SHEET = {"bare": 1.0, "block": 1.0}                    # printed mm
-STAMEN = {"bare": 1.5, "block": 1.0}                   # smallest printed diameter, mm
-STEM = {"bare": 2.0, "block": 0.0}
+SHEET, STAMEN = {"bare": 1.0}, {"bare": 1.5}            # printed mm: wall, smallest stamen diameter
+BLOCKS = {              # height -> clear resin around the flower, wall, smallest stamen diameter (printed mm)
+    50: (3.0, 1.0, 1.0),
+    20: (1.2, 0.5, 0.5),        # below the shops' 1 mm: the resin carries the petals, but see README
+    10: (0.7, 0.3, 0.35)}
+STEM = {"bare": 2.0}
 PLAIN = {"Ovary": (0.2, 0.3, 0.07), "Receptacle": (0.2, 0.3, 0.07), "Style": (0.4, 0.38, 0.55)}  # linear RGB
 
 
@@ -245,7 +249,7 @@ def assemble(patches, solids, atlas, version, scale):
                 width = 2 * np.linalg.norm(p.P[:, 0] - p.P[:, 0].mean(0), axis=1).mean()
                 parts.append(foot(p, patches["Tube"], atlas, max(width, STAMEN[version] * mm)))
         elif n == "Stem":
-            parts.append(rod(p, atlas, STEM[version] * mm))
+            parts.append(rod(p, atlas, STEM.get(version, 0) * mm))
         elif n == "Putty":
             parts.append(rod(p, atlas, 0))
     parts += [plain(n, v, f, atlas) for n, (v, f) in solids.items()]
@@ -375,8 +379,6 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--blend", default=os.path.join(HERE, "../blender_model/purple_flower.blend"))
     ap.add_argument("--out", default=os.path.join(HERE, "files"))
-    ap.add_argument("--block", type=float, nargs=3, default=(40, 40, HEIGHT), help="block size, mm")
-    ap.add_argument("--margin", type=float, default=3.0, help="clear resin around the flower, mm")
     a = ap.parse_args()
     os.makedirs(a.out, exist_ok=True)
     patches, images, solids = read_blend(a.blend)
@@ -392,23 +394,25 @@ def main():
     write_3mf(os.path.join(a.out, "flower_bare.3mf"), [("Flower", bare, True)], os.path.join(a.out, tex))
     zip_obj(a.out, "flower_bare", tex)
 
-    bx, by, bz = a.block
-    scale = (bz - 2 * a.margin) / (top - PUTTY_CUT)
-    inside = assemble(patches, solids, atlas, "block", scale).scale((scale,) * 3)
-    # centre on the flower, not on the wider putty, and trim the putty to the block
-    fl = np.concatenate([p.P.reshape(-1, 3) for n, p in patches.items() if n != "Putty"]) * scale
-    mid = (fl.min(0) + fl.max(0)) / 2
-    inside = centre(inside, mid[0], mid[1])
-    trim = rounded_box((bx - 2 * a.margin, by - 2 * a.margin, bz), 3.0)
-    inside = (inside ^ trim).translate((0, 0, a.margin))
-    clear = rounded_box((bx, by, bz), 1.0) - inside
-    report("inside the block", inside)
-    report("clear block", clear)
-    bodies = [("Flower", inside, True), ("Clear_block", clear, False)]
-    write_obj(os.path.join(a.out, "flower_in_block.obj"), bodies, tex)
-    write_3mf(os.path.join(a.out, "flower_in_block.3mf"), bodies, os.path.join(a.out, tex))
-    zip_obj(a.out, "flower_in_block", tex)
-    write_stl(os.path.join(a.out, "flower_in_block_outside.stl"), rounded_box((bx, by, bz), 1.0))
+    fl = np.concatenate([p.P.reshape(-1, 3) for n, p in patches.items() if n != "Putty"])
+    mid = (fl.min(0) + fl.max(0)) / 2                           # centre on the flower, not on the wider putty
+    for h, (margin, sheet_mm, stamen_mm) in BLOCKS.items():
+        SHEET["block"], STAMEN["block"] = sheet_mm, stamen_mm
+        side, stem = 0.8 * h, "flower_in_block" + ("" if h == HEIGHT else f"_{h}mm")
+        scale = (h - 2 * margin) / (top - PUTTY_CUT)
+        inside = assemble(patches, solids, atlas, "block", scale).scale((scale,) * 3)
+        inside = centre(inside, mid[0] * scale, mid[1] * scale)
+        trim = rounded_box((side - 2 * margin, side - 2 * margin, h), 0.06 * h)     # trims the putty to the block
+        inside = (inside ^ trim).translate((0, 0, margin))
+        outside = rounded_box((side, side, h), 0.02 * h)
+        clear = outside - inside
+        report(f"inside the {h} mm block", inside)
+        report("   clear resin", clear)
+        bodies = [("Flower", inside, True), ("Clear_block", clear, False)]
+        write_obj(os.path.join(a.out, stem + ".obj"), bodies, tex)
+        write_3mf(os.path.join(a.out, stem + ".3mf"), bodies, os.path.join(a.out, tex))
+        zip_obj(a.out, stem, tex)
+        write_stl(os.path.join(a.out, stem + "_outside.stl"), outside)
 
 
 if __name__ == "__main__":
