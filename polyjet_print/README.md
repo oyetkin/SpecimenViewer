@@ -59,6 +59,22 @@ is the render blurred over 0.3 mm, the [smallest PolyJet feature Protolabs gives
 Both are below the 1 mm wall that the shops ask for. The clear resin carries the thin petals, but a shop may still
 query the file, and petals this thin may look slightly see-through.
 
+### 3 cm for about $30
+
+Block of 24 x 24 x 30 mm, 17 cm³, flower 21 mm tall, petals and stamens 0.7 mm. Quoted on 24 December 2026.
+
+| Order | Parts | With shipping |
+|---|---|---|
+| JLC3DP (WJP), one | **$14.67** | about $18 |
+| JLC3DP (WJP), two | **$29.34** | about $32 |
+| FacFox (WJP), one | **$24.24** | billed as $30, the minimum order, plus shipping |
+
+![3 cm block](images/block_30mm.jpg)
+
+*Left: the file. Middle: estimate of the print, blurred over 0.3 mm as above. Right: the other side.*
+
+Shipping is JLC3DP's estimate of about $3 to the United States, worked out before the change to colour resin.
+
 ### Shops that need an account or a person
 
 | Shop | What stopped the quote |
@@ -75,7 +91,7 @@ query the file, and petals this thin may look slightly see-through.
 | [`files/flower_bare.3mf`](files/flower_bare.3mf) | Bare flower, 54 x 48 x 50 mm, 14.4 cm³, with its colours |
 | [`files/flower_in_block.3mf`](files/flower_in_block.3mf) | Clear block, 40 x 40 x 50 mm, 80 cm³, and the flower in it, as two bodies |
 | `files/*_obj.zip` | The same as OBJ, material file and texture, for shops that do not take 3MF |
-| `files/flower_in_block_20mm.3mf`, `files/flower_in_block_10mm.3mf` | The small blocks |
+| `files/flower_in_block_30mm.3mf`, `files/flower_in_block_20mm.3mf`, `files/flower_in_block_10mm.3mf` | The small blocks |
 | `files/*_outside.stl` | The outside of each block only |
 
 To send with the block: *"Two bodies: 'Clear_block' in transparent resin, 'Flower' in full colour from the texture,
@@ -87,7 +103,7 @@ printed together as one solid piece. Please polish or clear-coat all six faces."
 
 1. **Thickness.** Petals, sepals and the flower tube are sheets in Blender. Each becomes 1 mm thick, half to each
    side, with its own outer and inner paint; that is the smallest wall these shops accept.
-   In the 20 and 10 mm blocks it is 0.5 and 0.3 mm, or the petals would turn into lumps.
+   In the 30, 20 and 10 mm blocks it is 0.7, 0.5 and 0.3 mm, or the petals would turn into lumps.
 2. **Stamens.** At least 1.5 mm thick on the bare flower, where they stand free, and 1 mm in the block.
 3. **One solid.** All parts are merged with [Manifold](https://github.com/elalish/manifold), which keeps the texture
    positions through the merge. The putty is cut flat as the foot.
