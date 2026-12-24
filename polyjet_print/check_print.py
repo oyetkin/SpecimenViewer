@@ -25,7 +25,7 @@ def bodies(path):
             yield o.get("name"), trimesh.Trimesh(v, f, process=False), tex
 
 
-for name in ("flower_bare.3mf", "flower_in_block.3mf", "flower_in_block_20mm.3mf", "flower_in_block_10mm.3mf"):
+for name in ("flower_bare.3mf", "flower_in_block.3mf", "flower_in_block_30mm.3mf", "flower_in_block_20mm.3mf", "flower_in_block_10mm.3mf"):
     for body, m, tex in bodies(os.path.join(HERE, name)):
         print(f"{name} / {body}: closed {m.is_watertight}, consistent {m.is_winding_consistent}, "
               f"{m.volume / 1000:.2f} cm3, size {np.round(m.extents, 1)} mm, texture {tex // 1024} KB")

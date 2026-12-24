@@ -85,7 +85,7 @@ if __name__ == "__main__":
     out = sys.argv[1] if len(sys.argv) > 1 else os.path.join(HERE, "images")
     size, samples = (int(sys.argv[2]), int(sys.argv[3])) if len(sys.argv) > 3 else (900, 96)
     for obj, tag, height in (("flower_bare.obj", "bare", 50), ("flower_in_block.obj", "block", 50),
-                             ("flower_in_block_20mm.obj", "block20", 20), ("flower_in_block_10mm.obj", "block10", 10)):
+                             ("flower_in_block_30mm.obj", "block30", 30), ("flower_in_block_20mm.obj", "block20", 20), ("flower_in_block_10mm.obj", "block10", 10)):
         sc = scene(obj, size, samples, height)
         for i, (a, e) in enumerate(((-70, 18), (30, 12), (-70, 60))):
             shoot(sc, a, e, os.path.join(out, f"{tag}_{i}.png"))

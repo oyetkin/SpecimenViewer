@@ -9,7 +9,7 @@ so the paint is the paint of the Blender model, collected in one texture (files/
 
     bare    50 mm high, walls of 1 mm and stamens of 1.5 mm, because it has to survive handling
     block   a clear 40 x 40 x 50 mm block with the flower inside; petals of 1 mm (thinner ones print see-through), finer stamens;
-            also as blocks 20 and 10 mm high, with thinner petals
+            also as blocks 30, 20 and 10 mm high, with thinner petals
 """
 import argparse
 import os
@@ -26,7 +26,8 @@ PUTTY_CUT = -2.45               # model mm: the putty is cut flat here
 SHEET, STAMEN = {"bare": 1.0}, {"bare": 1.5}            # printed mm: wall, smallest stamen diameter
 BLOCKS = {              # height -> clear resin around the flower, wall, smallest stamen diameter (printed mm)
     50: (3.0, 1.0, 1.0),
-    20: (1.2, 0.5, 0.5),        # below the shops' 1 mm: the resin carries the petals, but see README
+    30: (1.8, 0.7, 0.7),        # from here on below the shops' 1 mm: the resin carries the petals, but see README
+    20: (1.2, 0.5, 0.5),
     10: (0.7, 0.3, 0.35)}
 STEM = {"bare": 2.0}
 PLAIN = {"Ovary": (0.2, 0.3, 0.07), "Receptacle": (0.2, 0.3, 0.07), "Style": (0.4, 0.38, 0.55)}  # linear RGB
