@@ -109,7 +109,7 @@ def make(P, N, A, D, K, G):
     return g
 
 
-def views(S, W=512, n=260):
+def views(S, name, W=512, n=260):
     f, out = 2.255 * W, []
     for j, (s, e) in enumerate(sphere_views(n)):
         d = 6.0 if j % 3 else 3.4                               # one in three from close by
@@ -121,13 +121,13 @@ def views(S, W=512, n=260):
     for i in range(0, len(S["cam_c"]), 6):                      # the places of the photos
         R = S["cam_R"][i]
         out.append((R, -R @ S["cam_c"][i], float(S["f"]) * k, 384 * k, 512 * k, int(768 * k), int(1024 * k)))
-    with ProcessPoolExecutor(4, initializer=begin) as pool:
+    with ProcessPoolExecutor(4, initializer=begin, initargs=(name,)) as pool:
         return out, list(pool.map(shoot, out, chunksize=8))
 
 
-def begin():
+def begin(name):
     global RAYS
-    RAYS = Rays(load_scene())
+    RAYS = Rays(load_scene(name))
 
 
 def shoot(v):
@@ -146,14 +146,18 @@ def draw(g, v, raster, rgb, bg):
 def main():
     a = argparse.ArgumentParser()
     a.add_argument("--iters", type=int, default=2500)
+    a.add_argument("--sunlit", action="store_true", help="the flower with fine relief (sun.py --save), for the sun that moves: model_sunlit.pt")
     a = a.parse_args()
+    name = "sunlit_flower" if a.sunlit else "flower"
+    if a.sunlit:                                                # finer: the folds and shadow edges are what counts here
+        SPACING.update({0: (0.115, 0.32), 1: (0.11, 0.15), 2: (0.15, 0.24)})
     torch.manual_seed(0)
     rng = np.random.default_rng(0)
-    raster, S = pick_rasterizer(), load_scene()
+    raster, S = pick_rasterizer(), load_scene(name)
     rays = Rays(S)
     g = make(*sample(S, rays, rng))
     t0 = time.time()
-    vs, pics = views(S)
+    vs, pics = views(S, name)
     print(f"{g.n} splats, {len(vs)} pictures in {time.time() - t0:.0f} s", flush=True)
     test = list(range(4, len(vs), 10))
     ids = [i for i in range(len(vs)) if i not in set(test)]
@@ -207,9 +211,9 @@ def main():
         g.sh_dc, g.sh_rest = torch.nn.Parameter(torch.zeros(g.n, 1, 3)), torch.nn.Parameter(torch.zeros(g.n, 0, 3))
     last = score()
     print("after training:", last, g.n, "splats")
-    torch.save({n: getattr(g, n).data for n in g.NAMES} | {"kind": g.kind}, os.path.join(WORK, "model.pt"))
+    torch.save({n: getattr(g, n).data for n in g.NAMES} | {"kind": g.kind}, os.path.join(WORK, "model_sunlit.pt" if a.sunlit else "model.pt"))
     json.dump(dict(splats=g.n, iters=a.iters, pictures=len(vs), held_out=len(test), db_before_training=first, db_held_out=last,
-                   seconds=round(time.time() - t0)), open(os.path.join(HERE, "meta.json"), "w"), indent=1)
+                   seconds=round(time.time() - t0)), open(os.path.join(HERE, "meta_sunlit.json" if a.sunlit else "meta.json"), "w"), indent=1)
 
 
 if __name__ == "__main__":

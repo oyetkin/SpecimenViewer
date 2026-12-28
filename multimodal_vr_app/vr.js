@@ -1,5 +1,5 @@
 // VR: the specimen stands 1.2 m ahead, in the same place whether it is a pair of pictures or the live flower.
-import { state, S, STEP, L, gpu, NAMES, SPLAT, isField, drawField, drawLayer, canLight, nextLight, hasSun, setSun, photoSun, showPaper, prepareSun, LIGHTS, pace, has, seeThrough, canSeeThrough, turnBy, tiltTo, show, plan, wanted, tick, uploadSome, loaded, column, rowOf, stepCount,
+import { state, S, STEP, L, gpu, NAMES, SPLAT, SUN_SPLAT, sortSunSplats, isField, drawField, drawLayer, canLight, nextLight, hasSun, setSun, photoSun, showPaper, prepareSun, LIGHTS, pace, has, seeThrough, canSeeThrough, turnBy, tiltTo, show, plan, wanted, tick, uploadSome, loaded, column, rowOf, stepCount,
   spec, otherFlower, drawGrid, turnTo, readyPictures, liveMatrix, sortSplats, lensDistance, resume, mark, ground } from "./app.js";
 import { M4 } from "./gpu.js";
 
@@ -119,7 +119,7 @@ function quads() {
     handle: { c: V.add(panel, V.mul(pv, ph / 2 + 0.02)), u: r, v: pv, w: 0.18, h: 0.028, tex: xr.grey },
     pages: { c: V.sub(panel, V.mul(r, 0.15 + 0.015 + 0.055)), u: r, v: pv, w: 0.11, h: ph, board: xr.pages },
     label: { c: V.add(photo, [0, -h / 2 - 0.06 - (state.live ? 0.13 * xr.scale : 0), 0]), u: r, v: up, w: 0.8, h: 0.06, tex: xr.labelTex },
-    side: { c: V.add(photo, V.mul(r, w * spec.wide / 2 + 0.03 + 0.15)), u: r, v: up, w: 0.3, h: (xr.side.items.length > 10 ? 0.058 : xr.side.items.length > 7 ? 0.072 : 0.0875) * xr.side.items.length, board: xr.side },
+    side: { c: V.add(photo, V.mul(r, w * spec.wide / 2 + 0.03 + 0.15)), u: r, v: up, w: 0.3, h: (xr.side.items.length > 10 ? 0.052 : xr.side.items.length > 7 ? 0.072 : 0.0875) * xr.side.items.length, board: xr.side },
   };
   for (const b of [q.panel, q.pages, q.side]) b.tex = b.board.tex;
   return [q.panel, q.handle, q.pages, q.label, q.side];
@@ -267,6 +267,7 @@ function vrFrame(now, frame) {
   gpu.setQuads(list);
   const room = roomMatrix(), here = gpu.live ? M4.mul(room, liveMatrix(state.layer)) : null, M = state.live ? here : null;
   if (M && state.layer === SPLAT) sortSplats(M4.mul(pose.transform.inverse.matrix, M));
+  if (M && state.layer === SUN_SPLAT) sortSunSplats(M4.mul(pose.transform.inverse.matrix, M));
   const pics = state.live || (spec.grid && !here) ? null : !spec.grid ? eyePictures()
     : gridPictures(pose.views.map(v => V.of(v.transform.position)), here);
   pose.views.forEach((view, i) => {

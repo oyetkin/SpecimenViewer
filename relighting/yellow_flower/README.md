@@ -4,17 +4,22 @@ The yellow flower was photographed in low sun. Petals threw shadows on petals, a
 [Blender model](../../yellow_flower/), its renders, and the [light field](../../light_field/#planar-scan-the-yellow-flower). Here the light is taken off **once**, and the same clean paint goes into
 a Gaussian splat, the Blender model and the light field. The splat can be lit again by any lamp.
 
+That first version was free of shadows but looked flat. In the second one the folds of the petals are read out of the photographed sunlight as well, so that a **computed sun gives back the photograph, and can then be moved, shadows and all**.
+It has its own chapter: [Under a sun that moves](#under-a-sun-that-moves).
+
 The original flower scan was performed by **Bünyamin Emre Efe**.
 
 | Open it | |
 |---|---|
-| **Model under a movable sun, with its shadows** | [in the VR app](https://oyetkin.github.io/SpecimenViewer/multimodal_vr_app/?flower=yellow#l=8) |
+| **Splat and model under a movable sun** | [relighting viewer](https://oyetkin.github.io/SpecimenViewer/experiments/gaussian_splatting/relight_sun.html) |
+| **The same in VR** | [model](https://oyetkin.github.io/SpecimenViewer/multimodal_vr_app/?flower=yellow#l=8) · [splat](https://oyetkin.github.io/SpecimenViewer/multimodal_vr_app/?flower=yellow#l=9) · [light field](https://oyetkin.github.io/SpecimenViewer/multimodal_vr_app/?flower=yellow#l=10) |
+| **Blender file with a sun to turn** | [`yellow_flower_sunlit.blend`](yellow_flower_sunlit.blend) |
 | Splat with a movable lamp | [viewer](https://oyetkin.github.io/SpecimenViewer/experiments/gaussian_splatting/relight.html?scan=yellow_flower_relight) · [in the VR app](https://oyetkin.github.io/SpecimenViewer/multimodal_vr_app/?flower=yellow#l=6) |
 | Splat with the light removed, plain .ply | [viewer](https://oyetkin.github.io/SpecimenViewer/experiments/gaussian_splatting/viewer.html?scan=yellow_flower_unlit) |
 | Blender model in soft light | [in the VR app](https://oyetkin.github.io/SpecimenViewer/multimodal_vr_app/?flower=yellow#l=5) · [`yellow_flower_clean.blend`](yellow_flower_clean.blend) |
 | Light field in soft light | [viewer](https://oyetkin.github.io/SpecimenViewer/experiments/light_field/yellow_flower_clean.html) · [in the VR app](https://oyetkin.github.io/SpecimenViewer/multimodal_vr_app/?flower=yellow#l=7) |
 
-The earlier versions are still there, as layers 1 to 5 of the VR app.
+The other rows are the first version. All earlier ones are still there, as layers 1 to 8 of the VR app.
 
 ![Photograph, light removed, lit again](images/before_after.jpg)
 
@@ -93,7 +98,42 @@ a cup that sits askew on a crooked stem. **All of this is made up**; the scan ne
 
 ![Four suns](images/moving_sun.jpg)
 
-It is layer 9 of the [VR app](https://oyetkin.github.io/SpecimenViewer/multimodal_vr_app/?flower=yellow#l=8). How much light passes through a petal, and the brightness under a high sun (it follows as a camera's exposure would), are choices.
+**What it went into**
+
+| | How | Limits |
+|---|---|---|
+| **Model** | 220,000 triangles, the relief as a picture of normals, a shadow map drawn from the sun in every frame | |
+| **Splat** | 83,000 splats, trained on pictures of the new model without light. Colour and shadow are worked out for each splat as it is drawn, with the model's shadow map | Shadow edges are a splat wide, softer than the model's |
+| **Light field** | The first version's 288 repainted photographs, times the light that the model gets at the same place. The light is drawn once, as the middle photograph sees it | ±25°. Overlapping petals stretch instead of parting |
+| **Blender file** | The same meshes, paint and normals. Light also bounces between petals there | Lower the exposure when the sun stands high |
+
+![The sunlit splat](images/sunlit_splat.jpg)
+
+*Splat: as photographed, sun from the left, from behind, from below. Generated from the model, not photographed.*
+
+![The sunlit light field](images/sunlit_field.jpg)
+
+*Light field: sun as photographed, from the upper left, from above. Same 288 photographs, repainted.*
+
+![Rendered in Blender under three suns](images/sunlit_blend.jpg)
+
+*Blender: the sun of the scan, then two others.*
+
+| Splat against pictures of the new model left out of training | Before training | After |
+|---|---|---|
+| From all round | 21.3 dB | 26.5 dB |
+| From places of the real camera | 23.7 dB | 32.4 dB |
+
+**What went wrong**
+
+- **Keeping the photographed light.** The first idea for more life was to leave the real sunlight in the paint and lift only the shadows (`sunlit.py`). It looks right from one side only, and a second sun lights the folds twice. The masks it made are still used.
+- **Blotches on shaded petals.** Where a petal faced away from the sun, its brightness says nothing about its slope, and guesses there made patches. Each stretch of petal now gets one verdict, shadow or slope, and turned-away parts are kept even.
+- **Bright seams across the petals** came from tiny kinks in the fitted outline, which no picture without light had shown. The petals are smoothed along their length first.
+- **Pale strips on the receptacle.** The inner row of bracts poked through the outer one.
+- **Dark streaks on the splat.** Training let some splats sink a tenth of a millimetre below the petal, and there they lay in its shadow. They are lifted back onto the surface before they are lit.
+- **Dull yellow.** Keeping the hue of very bright yellow, as the first version did, made it more orange than the photograph. Now each colour fills up by itself, as in the camera.
+
+**Chosen, not measured:** how much light passes through a petal (half), the exposure under a high sun (it follows as a camera's would), and the light in the shade of florets and green parts.
 
 ## What to keep in mind
 
@@ -127,5 +167,7 @@ python ../../light_field/lf_build_planar.py ../../examples/raster_scan_yellow_fl
 python ../../multimodal_vr_app/tools/bake_yellow.py live --clean    # VR app: model
 python ../../multimodal_vr_app/tools/bake_clean.py --basisu path/to/basisu    # VR app: light field
 python sunlit.py && python relief.py && python sun.py               # relief, and the check against the photograph, 1 min
-python export_sun.py                                                # VR app: the model for the movable sun
+python sun.py --save && python train_yellow.py --sunlit --iters 1800  # the splat with the relief, about 15 min
+python export_sun.py                                                # VR app and relighting viewer: everything for the movable sun
+python sunlit_blend.py                                              # yellow_flower_sunlit.blend
 ```

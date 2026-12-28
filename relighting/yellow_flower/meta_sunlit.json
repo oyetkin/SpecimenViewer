@@ -1,0 +1,15 @@
+{
+ "splats": 83149,
+ "iters": 1800,
+ "pictures": 308,
+ "held_out": 31,
+ "db_before_training": {
+  "all round": 21.29,
+  "photo places": 23.74
+ },
+ "db_held_out": {
+  "all round": 26.5,
+  "photo places": 32.44
+ },
+ "seconds": 623
+}

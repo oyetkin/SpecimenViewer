@@ -16,13 +16,13 @@ const canvas = $("view"), query = new URLSearchParams(location.search);
  *  wide: how far the panel moves aside. cut: a live model ends this far below its middle in VR. */
 const FLOWERS = {
   purple: { title: "Purple flower", data: "data/", pics: [1, 1, 1, 1, 0], live: [0, 1, 1, 1, 1], angle: 178, elev: 20, low: -15, high: 90, wide: 1, cut: 1 },
-  yellow: { title: "Yellow flower", data: "yellow/", pics: [1, 1, 0, 0, 0, 0, 0, 1, 0], live: [0, 1, 1, 1, 1, 1, 1, 1, 1], angle: 0, elev: 0, low: -90, high: 90, wide: 1.45, cut: 99, grid: true },
+  yellow: { title: "Yellow flower", data: "yellow/", pics: [1, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0], live: [0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1], angle: 0, elev: 0, low: -90, high: 90, wide: 1.45, cut: 99, grid: true },
 };
 const flowerName = query.get("flower") === "yellow" ? "yellow" : "purple";
 export const spec = FLOWERS[flowerName], otherFlower = flowerName === "yellow" ? ["Purple 3D", "?flower=purple"] : ["Yellow 3D", "?flower=yellow"];
-export const NAMES = ["Real scan", "Blender render", "Wireframe", "Point cloud", ...(spec.grid ? ["Light field", "Clean model", "Clean splat", "Clean light field", "Sunlit model"] : ["Gaussian splat"])];
-export const SCAN = 0, SPLAT = spec.grid ? 6 : 4, FIELD = spec.grid ? 4 : -1, CLEAN = spec.grid ? 5 : -1, CLEAN_FIELD = spec.grid ? 7 : -1, SUNLIT = spec.grid ? 8 : -1;
-export const isField = layer => spec.grid && (layer === FIELD || layer === CLEAN_FIELD);
+export const NAMES = ["Real scan", "Blender render", "Wireframe", "Point cloud", ...(spec.grid ? ["Light field", "Clean model", "Clean splat", "Clean light field", "Sunlit model", "Sunlit splat", "Sunlit light field"] : ["Gaussian splat"])];
+export const SCAN = 0, SPLAT = spec.grid ? 6 : 4, FIELD = spec.grid ? 4 : -1, CLEAN = spec.grid ? 5 : -1, CLEAN_FIELD = spec.grid ? 7 : -1, SUNLIT = spec.grid ? 8 : -1, SUN_SPLAT = SUNLIT + 1, SUN_FIELD = spec.grid ? 10 : -1;
+export const isField = layer => spec.grid && (layer === FIELD || layer === CLEAN_FIELD || layer === SUN_FIELD);
 /** Light on the clean splat: lamps in the room, [azimuth (0 = from the viewer, 90 = from the right), height, strength, sharpness], light from all sides, depth of shadows. */
 export const LIGHTS = [
   { t: "Soft light", lamps: [[-40, 50, 1.5, 6]], fill: 0.5, shadows: 0.6 }, { t: "Lamp left", lamps: [[-80, 25, 3, 30]], fill: 0.2, shadows: 1 },
@@ -97,7 +97,11 @@ export const photoSun = () => { if (sunny) setSun(sunny.home); };
 export function showPaper(on) { state.paper = on; mark(); changed(); }
 let sunny = null;
 /** The shadows, before anything else of a frame is drawn. */
-export function prepareSun() { if (sunny && hasSun(state.layer)) sunny.prepare(state.sun, liveMatrix(state.layer), state.paper); }
+export function prepareSun() {
+  if (!sunny || !hasSun(state.layer)) return;
+  sunny.prepare(state.sun, liveMatrix(state.layer), state.paper || state.layer === SUN_FIELD);
+  if (state.layer === SUN_FIELD) sunny.prepareField(S.places[8][8].to);
+}
 
 // ---- pictures: columns are scan steps, rows are heights
 export const stepCount = () => S.hAngles.length;
@@ -147,7 +151,7 @@ function setupRings() {
 }
 function cost(q) {                       // smaller = loaded earlier, dropped later
   const w = wanted(), d = Math.abs(q.r - rowOf(q.l, state.elev + state.headElev));
-  if (q.l === w.layer || (w.layer === FIELD && q.l === SCAN)) return d <= 2 ? d : 10 + d;
+  if (q.l === w.layer || (w.layer === FIELD && q.l === SCAN) || (w.layer === SUN_FIELD && q.l === CLEAN_FIELD)) return d <= 2 ? d : 10 + d;
   return d === 0 ? 0.5 + q.l / 10 : 100 + d + q.l / 10;
 }
 export function plan() {
@@ -251,8 +255,8 @@ export function drawGrid(pic, eye, VP, M) {
 }
 /** The light field for an eye: the ready photograph taken nearest to its direction, looked up through the flower's depth. */
 export function drawField(VP, VM, M) {
-  const own = state.layer === CLEAN_FIELD, from = own ? CLEAN_FIELD : SCAN;
-  if (!gpu.fields[own ? 1 : 0]) return;
+  const sun = state.layer === SUN_FIELD, own = sun || state.layer === CLEAN_FIELD, from = own ? CLEAN_FIELD : SCAN;
+  if (!gpu.fields[own ? 1 : 0] || (sun && !sunny)) return;
   const p = M4.apply(M4.rigidInverse(VM), [0, 0, 0]), h = -Math.atan2(p[0], -p[2]) * 180 / Math.PI, v = Math.atan2(-p[1], Math.hypot(p[0], p[2])) * 180 / Math.PI;
   let best = 1e9, at = null;
   for (const q of rings) if (q.l === from && q.store) S.places[q.r].forEach((o, c) => {
@@ -260,17 +264,26 @@ export function drawField(VP, VM, M) {
     if (d < best && q.store.have[c]) { best = d; at = { store: q.store, row: q.r, col: c }; }
   });
   if (!at) return;
-  gpu.drawField(own ? 1 : 0, at.store, at.col, at.row * stepCount() + at.col, M4.mul(VP, M), S.places[at.row][at.col].to);
+  if (sun) sunny.drawField(gpu.fields[1], at.store, at.col, M4.mul(VP, M), S.places[at.row][at.col].to);
+  else gpu.drawField(own ? 1 : 0, at.store, at.col, at.row * stepCount() + at.col, M4.mul(VP, M), S.places[at.row][at.col].to);
   return at;
 }
 /** A live layer for one eye, but for the light fields. */
 export function drawLayer(P, V, M, view, room, more) {
   const l = state.layer, clean = spec.grid && l >= CLEAN;
-  if (l === SUNLIT) { if (sunny) sunny.draw(P, V, M, state.paper); return; }
+  if (hasSun(l)) { if (sunny) l === SUNLIT ? sunny.draw(P, V, M, state.paper) : sunny.drawSplats(P, V, M, view, state.paper); return; }
   gpu.drawLive(l === CLEAN ? 1 : l === SPLAT ? 4 : l, P, V, M, spinOf(l), view, room, lensDistance(), { ...more, set: clean ? "clean" : "live", through: state.through });
 }
 export const lensDistance = () => 1 / Math.tan(L.rig.fov_deg * Math.PI / 360);
 
+let sunSorter = null, sunSorting = false, sunFor = null;
+/** The same for the sunlit splats: only their order, their light is worked out as they are drawn. */
+export function sortSunSplats(VM) {
+  if (!sunSorter || sunSorting) return;
+  const inv = M4.rigidInverse(VM), eye = M4.apply(inv, [0, 0, 0]), f = M4.apply(inv, [0, 0, -1]).map((v, i) => v - eye[i]), l = Math.hypot(...f), forward = f.map(v => v / l);
+  if (sunFor && forward.every((v, i) => Math.abs(v - sunFor[i]) < 0.008)) return;
+  sunSorting = true; sunFor = forward; sunSorter.postMessage({ forward });
+}
 let sorter = null, sorting = false, lastSort = null;
 /** Keeps the splats in depth order for an eye position given in the splat's own frame. */
 export function sortSplats(VM, M) {
@@ -308,6 +321,7 @@ function draw() {
     const M = liveMatrix(state.layer);
     if (isField(state.layer)) { drawField(M4.mul(P, FLIP), M4.mul(FLIP, M), M); return; }
     if (state.layer === SPLAT) sortSplats(M4.mul(FLIP, M));
+    if (state.layer === SUN_SPLAT) sortSunSplats(M4.mul(FLIP, M));
     drawLayer(P, FLIP, M, [w, h], ONE, {});
   } else if (S) {
     const pic = readyPictures(state.layer, [column(state.angle)], rowOf(state.layer, state.elev));
@@ -336,7 +350,7 @@ export function mark() {
     b.classList.toggle("on", on); b.setAttribute("aria-pressed", on); b.disabled = !has(w.layer, live);
   }
   $("see").hidden = !lined(w.layer); $("through").disabled = !canSeeThrough(); $("through").checked = state.through;
-  $("sun").hidden = !hasSun(); $("paper").checked = state.paper;
+  $("sun").hidden = !hasSun(); $("paper").checked = state.paper || w.layer === SUN_FIELD; $("paper").disabled = w.layer === SUN_FIELD;
   if (state.sun) {                       // the dial: its middle is the viewer's side, its rim a little behind the flower
     const [x, y, z] = state.sun, far = Math.acos(Math.max(-1, Math.min(1, -z))) / DIAL, l = Math.hypot(x, y) || 1, k = Math.min(1, far) * 50;
     $("knob").setAttribute("cx", x / l * k); $("knob").setAttribute("cy", y / l * k);
@@ -399,6 +413,7 @@ addEventListener("keydown", e => {
   if (e.ctrlKey || e.metaKey || e.altKey) return;
   const k = e.shiftKey ? 5 : 1, up = state.live ? 1 : spec.grid ? STEP : 5;
   if (e.key >= "1" && +e.key <= NAMES.length) show(+e.key - 1);
+  else if (e.key === "0" && NAMES.length > 9) show(9);
   else if (e.key === "l" || e.key === "L") show(wanted().layer, !wanted().live);
   else if (e.key === "t" || e.key === "T") { if (canSeeThrough()) seeThrough(!state.through); }
   else if (e.key === "g" || e.key === "G") { if (canLight()) nextLight(); }
@@ -429,6 +444,11 @@ async function loadSun() {
   sunny = new SunFlower(gpu, meta, raw, petals);
   if (!state.sun) state.sun = meta.sun;
   mark(); changed();
+  sunny.loadSplats(await get("splat.bin.gz").then(r => { if (!r.ok) throw r.status; return r.arrayBuffer(); }).then(unpacked));
+  sunSorter = new Worker("order.js");
+  sunSorter.onmessage = e => { sunny.sorted(e.data); sunSorting = false; changed(); };
+  sunSorter.postMessage({ places: sunny.splat.places }, [sunny.splat.places.buffer]);
+  changed();
 }
 /** The clean layers of the yellow flower come after everything else is on show. */
 async function loadClean() {
@@ -448,7 +468,7 @@ async function loadLive() {
   const { meta, paint, backdrop } = await modelFiles(spec.data), A = meta.arrays;
   L = meta;
   gpu.loadLive(L, paint, backdrop);
-  if (spec.grid) (hasSun() ? loadSun().then(loadField).then(loadClean) : loadField().then(loadClean).then(loadSun)).catch(e => console.warn(e));
+  if (spec.grid) (hasSun() ? loadSun().catch(e => console.warn(e)).then(loadField).then(loadClean) : loadField().then(loadClean).then(loadSun)).catch(e => console.warn(e));
   if (!A.splat) { L.arrays = null; return; }
   sorter = new Worker("splats.js");
   sorter.onmessage = e => { gpu.sortedSplats(e.data); sorting = false; changed(); };
