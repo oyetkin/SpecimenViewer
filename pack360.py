@@ -521,6 +521,9 @@ def parse_args(argv):
     ap.add_argument("-title", default=None, help="page title")
     ap.add_argument("-links", default=None,
                     help='links to other viewer pages, shown top left: "Seedling=index.html,Flower=flower.html"')
+    ap.add_argument("-menu", default=None, metavar="JS",
+                    help="address of a script with a site-wide menu, loaded by the page (this site: views.js); it replaces -links, "
+                         "which stay as a fallback")
     ap.add_argument("-tile", default=None, help="tile size when building a preview, WxH "
                                                 "(default: native PNG size; 320x180 matches the 2018 viewer)")
     ap.add_argument("-rebuild", action="store_true", help="rebuild the preview from the PNGs even if one exists "
@@ -689,7 +692,7 @@ def main(argv=None):
         "hAngles": main_["hAngles"], "vAngles": main_["vAngles"], "layers": layers_out,
     }
     payload = json.dumps(manifest, separators=(",", ":")).replace("</", "<\\/")
-    html = VIEWER_HTML.replace("__TITLE__", _html_escape(title)).replace("__DATA__", payload)
+    html = VIEWER_HTML.replace("__TITLE__", _html_escape(title)).replace("__MENU__", f'<script src="{_html_escape(args.menu)}"></script>\n' if args.menu else "").replace("__DATA__", payload)
     with open(args.out, "w", encoding="utf-8") as f:
         f.write(html)
     log(f"wrote {args.out} ({os.path.getsize(args.out) / 1e6:.2f} MB, {len(layers_out)} layer(s), "
@@ -748,7 +751,7 @@ VIEWER_HTML = r"""<!DOCTYPE html>
 <div id="hud"></div>
 <div id="msg">Loading…</div>
 <button id="vr">Enter VR</button>
-<script type="application/json" id="scan">__DATA__</script>
+__MENU__<script type="application/json" id="scan">__DATA__</script>
 <script>
 "use strict";
 const S = JSON.parse(document.getElementById("scan").textContent);
@@ -1361,7 +1364,7 @@ function buttonAt(hit) {
   const i = row * PCOLS + col;
   return i < PANEL_BUTTONS.length ? i : -1;
 }
-const LINKS = S.links || [];
+const LINKS = window.SPECIMEN_LINKS || S.links || [];          // the site's own list (views.js), if the page loads one
 function columnAt(hit, n, base) {          // row of a vertical column of n buttons, as base + row
   if (!hit || !n) return -1;
   const row = Math.floor(hit.y * n), fy = hit.y * n - row;
@@ -1418,7 +1421,7 @@ function vrPanelGeometry() {             // panel plus the grab bar along its to
   L.panel = quadBuffer({ c: L.panelC, u: L.r, v: L.pv, w, h }, L.panel);
   L.handle = quadBuffer({ c: V3.add(L.panelC, V3.mul(L.pv, h / 2 + 0.02)), u: L.r, v: L.pv, w: w * 0.6, h: 0.03 }, L.handle);
   if (LINKS.length) {
-    const lw = 0.11, lh = 0.032 * LINKS.length;
+    const lw = 0.11, lh = Math.min(0.032 * LINKS.length, 0.25);
     const c = V3.add(V3.sub(L.panelC, V3.mul(L.r, w / 2 + 0.015 + lw / 2)), V3.mul(L.pv, (lh - h) / 2));
     L.links = quadBuffer({ c, u: L.r, v: L.pv, w: lw, h: lh }, L.links);
   }
@@ -1802,7 +1805,7 @@ let sources;
     box.appendChild(b);
   });
   const nav = document.getElementById("nav");
-  (S.links || []).forEach(L => {
+  (window.SPECIMEN_LINKS ? [] : S.links || []).forEach(L => {
     const a = document.createElement("a");
     a.textContent = L.label; a.href = L.url;
     if (L.here) a.className = "here";

@@ -30,7 +30,10 @@
   #nav a[aria-current] { border-color: #e33; }
   #nav a { color: #ddd; text-decoration: none; background: rgba(60,60,60,.55); border: 1px solid #666; border-radius: 6px; padding: 6px 10px; font-size: 13px; }
   #hud { position: fixed; left: 10px; bottom: 10px; font: 12px ui-monospace, Menlo, Consolas, monospace; color: #bbb; background: rgba(0,0,0,.45); padding: 4px 8px; border-radius: 4px; pointer-events: none; max-width: 70%; }
-  #vr { position: fixed; right: 10px; bottom: 10px; display: none; font: 600 16px system-ui, sans-serif; color: #fff; background: #2a6df4; border: 0; border-radius: 8px; padding: 12px 20px; }
+  #enter { position: fixed; right: 10px; bottom: 10px; display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; justify-content: flex-end; max-width: calc(100% - 20px); }
+  #enter[hidden] { display: none; }
+  #enter small { font-size: 12px; color: #ccc; background: rgba(0,0,0,.45); border-radius: 4px; padding: 4px 8px; text-align: right; }
+  #vr { font: 600 16px system-ui, sans-serif; color: #fff; background: #2a6df4; border: 0; border-radius: 8px; padding: 12px 20px; }
   #fold { display: none; position: fixed; top: 10px; left: 46%; transform: translateX(-50%); width: 36px; height: 36px; padding: 0; border-radius: 18px; text-align: center; font-size: 16px; line-height: 34px; }
   @media (pointer: coarse), (max-width: 700px) { #fold { display: block; } }
   @media (max-width: 700px), (max-height: 760px) { #side { gap: 4px; max-height: calc(100% - 80px); overflow-y: auto; } #side button { padding: 4px 9px; font-size: 13px; } #dial { width: 92px; height: 92px; } }
@@ -40,12 +43,13 @@
 </head>
 <body>
 <canvas id="view"></canvas>
-<div id="side"><div id="modes"><button id="live">Live 3D</button><button id="pics">Pictures</button></div><label id="see" title="Shows what lies behind the surfaces. Live 3D only." hidden><input type="checkbox" id="through"> Transparent</label><button id="light" title="Lamps for the clean splat (G)" hidden></button><div id="sun" hidden><svg id="dial" viewBox="-56 -56 112 112" role="img" aria-label="Where the sun stands. The middle is your side of the flower."><circle r="50"/><circle r="30"/><circle id="knob" r="9"/></svg><button id="photosun">Sun as photographed</button><label><input type="checkbox" id="paper"> Paper</label></div></div>
-<nav id="nav"><a data-flower="purple" href="?flower=purple">Purple flower</a><a data-flower="yellow" href="?flower=yellow">Yellow flower</a><a href="../index.html">Four layers</a><a href="../360_scan_purple_flower.html">Purple flower scan</a></nav>
+<div id="side"><div id="modes"><button id="live">Live 3D</button><button id="pics">Pictures</button></div><label id="see" title="Shows what lies behind the surfaces. Live 3D only." hidden><input type="checkbox" id="through"> Transparent</label><button id="light" title="Lamps for the clean splat (G)" hidden></button><div id="sun" hidden><span>☀ Drag the sun</span><svg id="dial" viewBox="-56 -56 112 112" role="img" aria-label="Where the sun stands. The middle is your side of the flower."><circle r="50"/><circle r="30"/><circle id="knob" r="9"/></svg><button id="photosun">Sun as photographed</button><label><input type="checkbox" id="paper"> Paper</label></div></div>
+<nav id="nav"><a data-flower="purple" href="?flower=purple">Purple flower</a><a data-flower="yellow" href="?flower=yellow">Yellow flower</a></nav>
 <button id="fold" aria-label="Hide the buttons" aria-expanded="true">▲</button>
 <div id="hud"></div>
 <div id="msg">Loading…</div>
-<button id="vr">Enter VR</button>
+<div id="enter" hidden><small>Works with your hands or with controllers.<br>Put the controllers down to use your hands, pick one up to go back.</small><button id="vr">Enter VR</button></div>
+<script src="../views.js"></script>
 <script type="module" src="app.js"></script>
 </body>
 </html>
