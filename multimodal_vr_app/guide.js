@@ -37,7 +37,7 @@ function padIcon(g, x, y, s) {
 
 const ROWS = sun => ({
   hands: [["Turn and tilt", "Pinch and move your hand"], ["Bigger, smaller", "Pinch with both hands, pull apart"], ["Press a button", "Point at it and pinch, or poke the panel"],
-    ["Move the flower", "Pinch the line under it"], ...(sun ? [["Sun", "Pinch the sun and carry it. The other hand can turn the flower"]] : [])],
+    ["Move the flower", "Pinch the line under it"], ...(sun ? [["Sun", "Right hand: pinch the sun and carry it. The left hand turns the flower"]] : [])],
   controllers: [["Turn and tilt", "Hold the trigger and move, or use the stick"], ["Bigger, smaller", "Hold both triggers, pull apart"], ["Press a button", "Point at it and pull the trigger"],
     ["Next layer", "A or X. Press the stick for live 3D or pictures"], ["Move the flower", "Hold the trigger on the line under it"],
     ...(sun ? [["Sun", "Pull the trigger on the sun and carry it. The other hand can turn the flower"]] : [])],

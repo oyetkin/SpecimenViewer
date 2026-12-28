@@ -94,6 +94,8 @@ export function nextLight(i = state.light + 1) { state.light = (i + LIGHTS.lengt
 export const hasSun = (l = wanted().layer) => spec.grid && l >= SUNLIT;
 export function setSun(v) { const l = Math.hypot(...v); if (l > 1e-6) { state.sun = v.map(x => x / l); mark(); changed(); } }
 export const photoSun = () => { if (sunny) setSun(sunny.home); };
+/** The sheet can be left out of whatever is drawn live; in the photographs it is part of the picture, and two clean layers have none. */
+export const hasPaper = () => spec.grid && wanted().live && !lined(wanted().layer) && wanted().layer !== SPLAT && wanted().layer !== CLEAN;
 export function showPaper(on) { state.paper = on; mark(); changed(); }
 let sunny = null;
 /** The shadows, before anything else of a frame is drawn. */
@@ -264,15 +266,15 @@ export function drawField(VP, VM, M) {
     if (d < best && q.store.have[c]) { best = d; at = { store: q.store, row: q.r, col: c }; }
   });
   if (!at) return;
-  if (sun) sunny.drawField(gpu.fields[1], at.store, at.col, M4.mul(VP, M), S.places[at.row][at.col].to);
-  else gpu.drawField(own ? 1 : 0, at.store, at.col, at.row * stepCount() + at.col, M4.mul(VP, M), S.places[at.row][at.col].to);
+  if (sun) sunny.drawField(gpu.fields[1], at.store, at.col, M4.mul(VP, M), S.places[at.row][at.col].to, state.paper);
+  else gpu.drawField(own ? 1 : 0, at.store, at.col, at.row * stepCount() + at.col, M4.mul(VP, M), S.places[at.row][at.col].to, state.paper);
   return at;
 }
 /** A live layer for one eye, but for the light fields. */
 export function drawLayer(P, V, M, view, room, more) {
   const l = state.layer, clean = spec.grid && l >= CLEAN;
   if (hasSun(l)) { if (sunny) l === SUNLIT ? sunny.draw(P, V, M, state.paper) : sunny.drawSplats(P, V, M, view, state.paper); return; }
-  gpu.drawLive(l === CLEAN ? 1 : l === SPLAT ? 4 : l, P, V, M, spinOf(l), view, room, lensDistance(), { ...more, set: clean ? "clean" : "live", through: state.through });
+  gpu.drawLive(l === CLEAN ? 1 : l === SPLAT ? 4 : l, P, V, M, spinOf(l), view, room, lensDistance(), { ...more, set: clean ? "clean" : "live", through: state.through, paper: state.paper });
 }
 export const lensDistance = () => 1 / Math.tan(L.rig.fov_deg * Math.PI / 360);
 
@@ -350,7 +352,7 @@ export function mark() {
     b.classList.toggle("on", on); b.setAttribute("aria-pressed", on); b.disabled = !has(w.layer, live);
   }
   $("see").hidden = !lined(w.layer); $("through").disabled = !canSeeThrough(); $("through").checked = state.through;
-  $("sun").hidden = !hasSun(); $("paper").checked = state.paper || w.layer === SUN_FIELD; $("paper").disabled = w.layer === SUN_FIELD;
+  $("sun").hidden = !hasSun(); $("sheet").hidden = !hasPaper(); $("paper").checked = state.paper;
   if (state.sun) {                       // the dial: its middle is the viewer's side, its rim a little behind the flower
     const [x, y, z] = state.sun, far = Math.acos(Math.max(-1, Math.min(1, -z))) / DIAL, l = Math.hypot(x, y) || 1, k = Math.min(1, far) * 50;
     $("knob").setAttribute("cx", x / l * k); $("knob").setAttribute("cy", y / l * k);
@@ -383,7 +385,7 @@ function loop(now) {
   if (!state.dirty) return;
   state.dirty = false;
   draw(); hud();
-  if (now - hashAt > 300) { hashAt = now; history.replaceState(null, "", `${location.search}#l=${state.layer}&live=${+state.live}&a=${state.angle.toFixed(1)}&e=${state.elev.toFixed(spec.grid ? 1 : 0)}${state.through ? "" : "&t=0"}${state.light ? `&g=${state.light}` : ""}${hasSun() && state.sun ? `&s=${state.sun.map(v => v.toFixed(2))}${state.paper ? "" : "&p=0"}` : ""}`); }
+  if (now - hashAt > 300) { hashAt = now; history.replaceState(null, "", `${location.search}#l=${state.layer}&live=${+state.live}&a=${state.angle.toFixed(1)}&e=${state.elev.toFixed(spec.grid ? 1 : 0)}${state.through ? "" : "&t=0"}${state.light ? `&g=${state.light}` : ""}${hasSun() && state.sun ? `&s=${state.sun.map(v => v.toFixed(2))}` : ""}${spec.grid && !state.paper ? "&p=0" : ""}`); }
 }
 export function resume() { state.xr = null; state.headElev = 0; changed(); requestAnimationFrame(loop); }
 
@@ -490,7 +492,6 @@ async function unpacked(packed) {        // (some servers unpack .gz files on th
 }
 async function start() {
   document.title = `${spec.title}: pictures and live 3D`;
-  document.querySelectorAll("#nav a[data-flower]").forEach(a => { if (a.dataset.flower === flowerName) a.setAttribute("aria-current", "page"); });
   gpu = new Gpu(canvas);
   NAMES.forEach((n, i) => { const b = document.createElement("button"); b.className = "layer"; b.textContent = `${i + 1}  ${n}`; b.onclick = () => show(i); $("side").insertBefore(b, $("see")); });
   $("through").onchange = e => seeThrough(e.target.checked);

@@ -157,11 +157,14 @@ export class SunFlower {
     this.mid = to; this.lightsDone = true;
   }
   /** Picture i of store s through the height of the flower, f: the clean light field of gpu.js. */
-  drawField(f, s, i, VPM, to) {
+  drawField(f, s, i, VPM, to, paper) {
     const { gpu } = this, gl = gpu.gl;
     if (!this.lightsDone) return;
-    let u = gpu.use("sunFieldSheet"); this.light(u, VPM);
-    gl.uniform3fv(u.corner, f.corners); gpu.bind(0, gl.TEXTURE_2D, f.sheet); gl.uniform1i(u.plate, 0); gl.bindVertexArray(gpu.empty); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    let u;
+    if (paper) {
+      u = gpu.use("sunFieldSheet"); this.light(u, VPM);
+      gl.uniform3fv(u.corner, f.corners); gpu.bind(0, gl.TEXTURE_2D, f.sheet); gl.uniform1i(u.plate, 0); gl.bindVertexArray(gpu.empty); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    }
     u = gpu.use("sunField"); this.light(u, VPM);
     gl.uniformMatrix4x3fv(u.to, false, to); gl.uniformMatrix4x3fv(u.mid, false, this.mid); gl.uniform1f(u.layer, i); gl.uniform3fv(u.even, this.meta.even);
     gpu.bind(0, gl.TEXTURE_2D_ARRAY, s.tex); gl.uniform1i(u.pic, 0); gpu.bind(2, gl.TEXTURE_2D, this.lights); gl.uniform1i(u.lights, 2);

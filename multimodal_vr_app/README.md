@@ -23,7 +23,7 @@ Layers 1 and 5 come from photographs alone. Layers 2 to 4 come from the fitted m
 
 ## The yellow flower
 
-**[Open it](https://oyetkin.github.io/SpecimenViewer/multimodal_vr_app/?flower=yellow)**, or press *Yellow flower* on the page (*Yellow 3D* or *☀ Sunlit 3D* in the headset).
+**[Open it](https://oyetkin.github.io/SpecimenViewer/multimodal_vr_app/?flower=yellow)**, or press *Yellow flower* on the page (also in the headset, left of the panel).
 
 ![Photo, live model, and the live model from the side and from below](images/yellow.jpg)
 
@@ -56,14 +56,14 @@ A worker works out the light and shadow of every splat each time the flower has 
 **The sun of layers 9 to 11** starts where it stood during the scan. On the page, drag the yellow dot on the dial: its middle is your side of the flower, its rim lies behind the flower. In the headset a sun hangs beside the flower: point at it, pinch or pull the trigger,
 and carry it. The light comes from where your hand is, and the sun stays where you let go. With *☀ Sun in hand* on, any pinch or trigger brings the sun to that hand. *Photo sun* puts it back. The sun stands still in the room while the flower turns. Shadows are worked out in every frame (a 2048 × 2048 shadow map, 220,000 triangles).
 The light field takes its light from the model, so its shadows are the model's.
-*Paper* shows the sheet and the shadow on it.
+*Paper* shows or hides the sheet, in every live layer that has one. In the photographs it is part of the picture.
 
 ![The same flower under four suns](../relighting/yellow_flower/images/moving_sun.jpg)
 
 This flower did not turn, the camera moved over it, so two things work differently:
 
 - **Pictures lie on the paper.** Each photograph is laid on the sheet where the camera saw it, so the paper stays still and the flower stands out from it. Each eye gets the photograph taken nearest to its own direction, and moving
-  your head picks others. *Swap eyes* and *Head* are not needed and grey. Nothing is blended.
+  your head picks others. *Head* is not needed and grey; *Swap eyes* is there, off at the start. Nothing is blended.
 - **The window is small.** The photographs span about 2½ degrees, a little less than the 3 degrees between two eyes at 1.2 m. By default a head or eye movement therefore counts 0.6 times. *Depth − / +* changes that: more depth, or more room to move the head.
   Eyes that see photographs from different columns also see moments up to 3 minutes apart, while the flower sagged a little.
 
@@ -85,7 +85,9 @@ The render pictures were made just before the underside was remodelled. From abo
 *Emulated headset. Left: controllers in use, the sun waits beside the flower. Right: hands in use, Sun in hand is on.*
 
 **Hands or controllers.** The board on the left shows which of the two is in use and what each gesture does. To change, put both controllers down and hold up your hands, or pick a controller up. Press the other tab to read its help
-first; *Help* on the panel hides the board. Left and right do the same, and while one hand carries the sun the other turns the flower.
+first; *Help* on the panel hides the board. With hands, only the right one takes the sun and the left one turns the flower. With controllers either can, and the other one turns.
+
+**Live first.** In the headset every layer opens live if it can. *Pictures* on the panel, or the thumbstick, shows the pictures.
 
 ![Left and right eye in the emulated headset](images/vr.jpg)
 
@@ -94,8 +96,8 @@ first; *Help* on the panel hides the board. Left and right do the same, and whil
 | Action | Controllers | Hands |
 |---|---|---|
 | Live 3D or pictures | Panel, or press the thumbstick | Panel |
-| Take the sun (sunlit layers) | Point at it, hold the trigger and carry it | Point at it or touch it, pinch and carry it |
-| Go to another view | Column left of the panel | Same |
+| Take the sun (sunlit layers) | Point at it, hold the trigger and carry it | Right hand: point at it or touch it, pinch and carry it |
+| Go to another specimen | Column left of the panel | Same |
 | Transparent lines and points | Panel, or button under the layer names | Same |
 | Change layer | Names beside the flower, panel, or A / X | Same, by pinch or poke |
 | Turn and tilt | Hold trigger or grip and move, or thumbstick | Pinch and move |
@@ -191,7 +193,7 @@ the frame rate (the yellow model has 288,000 triangles) and whether its browser 
 |---|---|
 | `index.html`, `app.js`, `vr.js`, `gpu.js` | Page, state and loading, VR, drawing. Plain WebGL 2 and WebXR, no framework |
 | `guide.js` | The board on hands and controllers, the sun's icon and hints |
-| `../views.js` | The list of all views, for the menu and the buttons in VR |
+| `../views.js` | The list of all views by specimen, for the menu and the buttons in VR |
 | `pictures.js`, `splats.js`, `lit.js` | Workers: unpacking pictures, sorting splats, lighting the clean splat |
 | `data/`, `yellow/` | KTX2 rings, live flower, paint, palettes; the same for the yellow flower |
 | `tools/pack_textures.py`, `tools/bake_model.py` | Make `data/` |

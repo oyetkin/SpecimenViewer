@@ -265,11 +265,11 @@ export class Gpu {
     this.bytes += raw.byteLength + sheet.width * sheet.height * 5.4 + w * h * n * 4;
   }
   /** Picture i of store s, the lamp-th photograph, which sees places as `to` says. */
-  drawField(k, s, i, lamp, VPM, to) {
+  drawField(k, s, i, lamp, VPM, to, paper = true) {
     const gl = this.gl, f = this.fields[k];
     if (f.even) lamp = 0;
     this.bind(1, gl.TEXTURE_2D, f.sheet); this.bind(2, gl.TEXTURE_2D_ARRAY, f.lamps); this.bind(0, gl.TEXTURE_2D_ARRAY, s.tex);
-    for (const name of ["fieldSheet", "field"]) {
+    for (const name of paper ? ["fieldSheet", "field"] : ["field"]) {
       const u = this.use(name);
       gl.uniformMatrix4fv(u.VPM, false, VPM); gl.uniformMatrix4x3fv(u.to, false, to); gl.uniform1i(u.pic, 0); gl.uniform1f(u.layer, i);
       gl.uniform1i(u.lamps, 2); gl.uniform1f(u.lamp, lamp);
@@ -367,7 +367,7 @@ export class Gpu {
    *  spin: its turntable angle; view: the eye's picture size in pixels. room: where the scan camera stands. from: how far
    *  the viewer is from the axis, in rig units. cut: the putty ends this far below the axis. through: lines and points also
    *  show, fainter, where a surface hides them. */
-  drawLive(what, P, V, M, spin, view, room, D, { from = D, cut = 99, through = false, set = "live" } = {}) {
+  drawLive(what, P, V, M, spin, view, room, D, { from = D, cut = 99, through = false, set = "live", paper = true } = {}) {
     if (!this[set]) return;              // still on its way
     // The scan's own backdrop stands behind the two natural-looking ones, as in the pictures. The splat needs it: its
     // soft edges were trained against it and look like a pale halo on black.
@@ -392,7 +392,7 @@ export class Gpu {
       this.bind(1, gl.TEXTURE_2D_ARRAY, live.light); gl.uniform1i(u.light, 1);
       // Paper and block are there only for an eye above them, so that the flower can be seen from below, and the made-up
       // stem goes on below the paper only when the paper is gone.
-      const ground = live.flower < live.triangles && eye[2] < live.L.ground_z;
+      const ground = paper && live.flower < live.triangles && eye[2] < live.L.ground_z;
       gl.uniform1f(u.floor_, ground ? live.L.ground_z + 0.001 : 1e9);
       gl.bindVertexArray(live.mesh); gl.drawElements(gl.TRIANGLES, ground ? live.triangles : live.flower, gl.UNSIGNED_INT, 0);
       gl.bindVertexArray(null);

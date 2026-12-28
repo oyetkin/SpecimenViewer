@@ -19,11 +19,8 @@ ROOT = os.path.dirname(HERE)
 INF = ("MIN_VERT_FRAME,0\nMAX_VERT_FRAME,95\nMIN_HORIZ_FRAME,1\n"
        "HORIZ_FRAME_INCREMENT,1\nVERT_FRAME_INCREMENT,5\nMAX_HORIZ_FRAME,257\n")
 PER_TURN = "259.1374"            # frames in a full turn, from the fitted rig
-PAGES = [("Purple 3D", "multimodal_vr_app/?flower=purple"),
-         ("Yellow 3D", "multimodal_vr_app/?flower=yellow"),
-         ("☀ Sunlit 3D", "multimodal_vr_app/?flower=yellow&l=8"),
-         ("Four layers", "four_layer/index.html"),
-         ("Purple scan", "360_scan_purple_flower.html"),
+PAGES = [("Purple flower", "multimodal_vr_app/?flower=purple"),
+         ("Yellow flower", "multimodal_vr_app/?flower=yellow"),
          ("Seedling", "360_scan_seedling.html"),
          ("White flower", "360_scan_white_flower.html"),
          ("Flower bud", "360_scan_flower_bud.html"),
@@ -58,7 +55,7 @@ def main():
         folders.append(out)
     with ProcessPoolExecutor() as pool:
         list(pool.map(webp, jobs, chunksize=32))
-    links = ",".join(f"{label}=../{url}" for label, url in PAGES).replace("../four_layer/index.html", "index.html")
+    links = ",".join(f"{label}=../{url}" for label, url in PAGES)
     subprocess.run([sys.executable, os.path.join(ROOT, "pack360.py"), *folders, "-split", HERE, "-out", os.path.join(HERE, "index.html"),
                     "-labels", "Real scan,Blender render,Wireframe,Point cloud", "-title", "Purple flower in four layers",
                     "-frames360", PER_TURN, "-ring_elev", "-6.6", "-links", links, "-menu", "../views.js"], check=True)
