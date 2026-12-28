@@ -69,7 +69,7 @@ Paint and light were set on the middle photo alone, so the other positions test 
 | | Middle column of the raster | First and last column |
 |---|---|---|
 | Petal outlines off by (median) | 1 pixel | 2 to 2.8 pixels |
-| Overlap of the yellow areas | 0.94 to 0.95 | 0.91 to 0.93 |
+| Overlap of the yellow areas | 0.94 to 0.95 | 0.90 to 0.92 |
 
 The outer columns are off mainly up and down, although the camera moved sideways between them. They were also taken first and last, so this looks like the flower sagging. The model stands still.
 

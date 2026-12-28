@@ -45,7 +45,8 @@ This flower did not turn, the camera moved over it, so two things work different
   Eyes that see photographs from different columns also see moments up to 3 minutes apart, while the flower sagged a little.
 
 The sun stands still with the flower, so its light is baked into the paint once. From below, the paper disappears to show the underside, which was baked with a soft light from below.
-The files take about 5 MB for the live model, 29 MB for the photographs (41 dB) and RENDERMB MB for the renders.
+The files take about 5 MB for the live model, 29 MB for the photographs (41 dB) and 31 MB for the renders.
+The render pictures were made just before the underside was remodelled. From above, that change is hidden or smaller than a pixel.
 
 ## In VR
 
