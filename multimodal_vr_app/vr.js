@@ -1,6 +1,6 @@
 // VR: the specimen stands 1.2 m ahead, in the same place whether it is a pair of pictures or the live flower.
 import { state, S, STEP, L, gpu, NAMES, SPLAT, has, seeThrough, canSeeThrough, turnBy, tiltTo, show, plan, wanted, tick, uploadSome, loaded, column, rowOf, stepCount,
-  readyPictures, liveMatrix, spinOf, sortSplats, lensDistance, resume, mark, ground } from "./app.js";
+  spec, otherFlower, drawGrid, turnTo, readyPictures, liveMatrix, spinOf, sortSplats, lensDistance, resume, mark, ground } from "./app.js";
 import { M4 } from "./gpu.js";
 
 const V = {
@@ -10,7 +10,7 @@ const V = {
   norm: a => { const l = Math.hypot(...a) || 1; return a.map(v => v / l); }, of: p => [p.x, p.y, p.z],
   rot: (q, v) => { const u = [q.x, q.y, q.z], s = q.w; return V.add(V.add(V.mul(u, 2 * V.dot(u, v)), V.mul(v, s * s - V.dot(u, u))), V.mul(V.cross(u, v), 2 * s)); },
 };
-const LINKS = [["Four layers", "../index.html"], ["Seedling", "../360_scan_seedling.html"], ["Purple flower", "../360_scan_purple_flower.html"],
+const links = () => [otherFlower, ["Four layers", "../index.html"], ["Seedling", "../360_scan_seedling.html"], ["Purple flower", "../360_scan_purple_flower.html"],
   ["White flower", "../360_scan_white_flower.html"], ["Flower bud", "../360_scan_flower_bud.html"], ["LED", "../360_scan_led.html"]];
 const MIN = 0.3, MAX = 4, SPAN = 355;    // SPAN: degrees that half a metre of hand travel turns, as in the other viewers
 let xr = null;
@@ -21,6 +21,14 @@ const ringElev = () => (S.ringElev + S.layers[state.layer].vAngles[rowOf(state.l
 const widen = () => 1 / Math.max(0.05, Math.cos(ringElev()));
 const viewElev = () => Math.max(0, Math.min(90, state.elev + xr.headElev));
 const eyeGap = () => Math.min(Math.max(xr.depth, 24), xr.depth * widen());
+/** The yellow flower lies on its sheet in the room: each eye gets the photo taken nearest to its own direction. The scan
+ *  covers about three degrees, as much as the eyes are apart, so directions count by `reach` (the Depth buttons). */
+function gridPictures(eyes, M) {
+  const at = eyes.map(e => { const p = M4.apply(M4.rigidInverse(M), e); return [-Math.atan2(p[0], -p[2]) * 180 / Math.PI, Math.atan2(-p[1], Math.hypot(p[0], p[2])) * 180 / Math.PI]; });
+  const mid = [(S.hAngles[0] + S.hAngles.at(-1)) / 2, S.layers[state.layer].vAngles[8]];
+  const h = at.map(a => column(mid[0] + (a[0] - mid[0]) * xr.reach)), v = at.reduce((s, a) => s + a[1] / at.length, 0);
+  return readyPictures(state.layer, h, rowOf(state.layer, mid[1] + (v - mid[1]) * xr.reach));
+}
 function eyePictures() {
   // The left eye sits further along the scan than the right one ("swapped" compared with the order of the pictures).
   const gap = eyeGap(), mid = state.angle + xr.headAngle, way = xr.swap ? 1 : -1;
@@ -41,10 +49,10 @@ const PANEL = [
   { t: "Pictures", act: () => show(wanted().layer, false), on: () => !live(), dim: () => !has(wanted().layer, false) },
   { t: "◀ Layer", act: () => nextLayer(-1) },
   { t: "Layer ▶", act: () => nextLayer(1) },
-  { t: "Swap eyes", act: () => { xr.swap = !xr.swap; }, on: () => xr.swap, dim: live },
-  { t: () => ["Head: off", "Head: on", "Head: rev"][xr.head], act: () => { xr.head = (xr.head + 1) % 3; }, on: () => xr.head > 0, dim: live },
-  { t: "Depth −", act: () => { xr.depth = Math.max(STEP, xr.depth - STEP); }, dim: live },
-  { t: "Depth +", act: () => { xr.depth = Math.min(40, xr.depth + STEP); }, dim: live },
+  { t: "Swap eyes", act: () => { xr.swap = !xr.swap; }, on: () => xr.swap, dim: () => live() || spec.grid },
+  { t: () => ["Head: off", "Head: on", "Head: rev"][xr.head], act: () => { xr.head = (xr.head + 1) % 3; }, on: () => xr.head > 0, dim: () => live() || spec.grid },
+  { t: "Depth −", act: () => { xr.depth = Math.max(STEP, xr.depth - STEP); xr.reach = Math.max(0.2, xr.reach - 0.1); }, dim: live },
+  { t: "Depth +", act: () => { xr.depth = Math.min(40, xr.depth + STEP); xr.reach = Math.min(1.5, xr.reach + 0.1); }, dim: live },
   { t: "Size −", act: () => size(xr.scale / 1.25) },
   { t: "Size +", act: () => size(xr.scale * 1.25) },
   { t: "Reset size", act: () => size(1) },
@@ -56,7 +64,7 @@ const PANEL = [
 ];
 const side = () => NAMES.map((t, i) => ({ t, act: () => show(i), on: () => wanted().layer === i }))
   .concat({ t: "Transparent", act: () => seeThrough(!state.through), on: () => state.through, dim: () => !canSeeThrough() });
-const PAGES = LINKS.map(([t, url]) => ({ t, act: () => { location.href = url; } }));
+const pages = () => links().map(([t, url]) => ({ t, act: () => { location.href = url; } }));
 const nextLayer = d => show((wanted().layer + d + NAMES.length) % NAMES.length);
 const size = f => { xr.scale = Math.max(MIN, Math.min(MAX, f)); };
 
@@ -109,7 +117,7 @@ function quads() {
     handle: { c: V.add(panel, V.mul(pv, ph / 2 + 0.02)), u: r, v: pv, w: 0.18, h: 0.028, tex: xr.grey },
     pages: { c: V.sub(panel, V.mul(r, 0.15 + 0.015 + 0.055)), u: r, v: pv, w: 0.11, h: ph, board: xr.pages },
     label: { c: V.add(photo, [0, -h / 2 - 0.06 - (state.live ? 0.13 * xr.scale : 0), 0]), u: r, v: up, w: 0.8, h: 0.06, tex: xr.labelTex },
-    side: { c: V.add(photo, V.mul(r, w / 2 + 0.03 + 0.15)), u: r, v: up, w: 0.3, h: 0.0875 * xr.side.items.length, board: xr.side },
+    side: { c: V.add(photo, V.mul(r, w * spec.wide / 2 + 0.03 + 0.15)), u: r, v: up, w: 0.3, h: 0.0875 * xr.side.items.length, board: xr.side },
   };
   for (const b of [q.panel, q.pages, q.side]) b.tex = b.board.tex;
   return [q.panel, q.handle, q.pages, q.label, q.side];
@@ -127,8 +135,9 @@ function roomMatrix() {
   return new Float32Array([...V.mul(r, s), 0, ...V.mul(up, -s), 0, ...V.mul(f, s), 0, ...at, 1]);
 }
 function caption() {
-  const part = loaded(), Y = S.layers[state.layer], a = ((state.angle % 360) + 360) % 360;
+  const part = loaded(), Y = S.layers[state.layer], a = spec.grid ? ((state.angle + 540) % 360) - 180 : ((state.angle % 360) + 360) % 360;
   const what = state.live ? `${NAMES[state.layer]}, live   ${a.toFixed(0)}°   ${state.elev.toFixed(0)}° up`
+    : spec.grid ? `${NAMES[state.layer]}   nearest of ${S.hAngles.length} × ${Y.vframes}   depth ${xr.reach.toFixed(1)}`
     : `${NAMES[state.layer]}   ${a.toFixed(0)}°   ${Y.vAngles[rowOf(state.layer, viewElev())]}° up   depth ${xr.depth.toFixed(0)}°`;
   const t = `${what}   ${xr.fps} fps   ✥ move` + (part < 0.999 && !state.live ? `   ${Math.floor(part * 100)}%` : "");
   if (t === xr.caption) return;
@@ -190,7 +199,7 @@ function input(frame, dt) {
       const [d, p] = held[0];
       if (!d.start) Object.assign(d, { start: p, angle: state.angle, elev: state.elev });
       const m = V.sub(p, d.start);
-      state.angle = (((d.angle + V.dot(m, xr.place.r) / 0.5 * SPAN) % 360) + 360) % 360;
+      turnTo(d.angle + V.dot(m, xr.place.r) / 0.5 * SPAN);
       if (Math.abs(m[1]) > 0.01) tiltTo(d.elev - m[1] / 0.5 * 95);
     }
   }
@@ -236,7 +245,7 @@ function vrFrame(now, frame) {
   // Pictures follow the head: sideways to the next photographs, up and down to the next ring. The live flower needs
   // none of this, it simply stands there.
   xr.headAngle = xr.headElev = 0;
-  if (!state.live && xr.head) {
+  if (!state.live && xr.head && !spec.grid) {
     const { r, up, f, photo } = xr.place, d = V.sub(V.of(pose.transform.position), photo), off = Math.max(0.2, -V.dot(d, f));
     if (S.layers[state.layer].vframes > 1) xr.headElev = Math.atan2(V.dot(d, up), off) * 180 / Math.PI;
     const a = Math.atan2(V.dot(d, r), off) * 180 / Math.PI * widen() * (xr.head === 2 ? -1 : 1);
@@ -250,15 +259,17 @@ function vrFrame(now, frame) {
   for (const c of xr.dots) list.push({ c, u: r, v: up, w: 0.007, h: 0.007, tex: xr.blue });
   for (const c of xr.cursors) list.push({ c, u: r, v: up, w: 0.012, h: 0.012, tex: xr.white });
   gpu.setQuads(list);
-  const room = roomMatrix(), M = state.live && gpu.live ? M4.mul(room, liveMatrix(state.layer)) : null;
+  const room = roomMatrix(), here = gpu.live ? M4.mul(room, liveMatrix(state.layer)) : null, M = state.live ? here : null;
   if (M && state.layer === SPLAT) sortSplats(M4.mul(pose.transform.inverse.matrix, M));
-  const pics = state.live ? null : eyePictures();
+  const pics = state.live || (spec.grid && !here) ? null : !spec.grid ? eyePictures()
+    : gridPictures(pose.views.map(v => V.of(v.transform.position)), here);
   pose.views.forEach((view, i) => {
     const vp = out.getViewport(view), eye = view.eye === "right" ? 1 : view.eye === "left" ? 0 : Math.min(i, 1);
     const Vm = view.transform.inverse.matrix, VP = M4.mul(view.projectionMatrix, Vm);
     gl.viewport(vp.x, vp.y, vp.width, vp.height);
     gpu.drawQuads(VP);
-    if (M) gpu.drawLive(state.layer, view.projectionMatrix, Vm, M, spinOf(state.layer), [vp.width, vp.height], room, lensDistance(), { from: 1.2 / (0.4 * xr.scale), cut: 1, through: state.through });
+    if (M) gpu.drawLive(state.layer, view.projectionMatrix, Vm, M, spinOf(state.layer), [vp.width, vp.height], room, lensDistance(), { from: 1.2 / (0.4 * xr.scale), cut: spec.cut, through: state.through });
+    else if (pics && spec.grid) drawGrid(pics, Math.min(i, pics.cols.length - 1), VP, here);
     else if (pics) gpu.drawPicture(pics.store, pics.cols[eye], M4.mul(VP, room), lensDistance(), eyeRoll(pics.cols[eye], pics.row));
   });
   xr.pics = pics; xr.frames++;
@@ -269,9 +280,9 @@ async function enter(button, scale) {
   const session = await navigator.xr.requestSession("immersive-vr", { optionalFeatures: ["local-floor", "hand-tracking"] }), gl = gpu.gl;
   await gl.makeXRCompatible();
   xr = window.app.xr = { session, space: null, place: null, q: null, wait: 0, now: false, scale: 1, spin: false, hover: null, pressed: 0,
-    swap: true, head: 2, depth: 3 * STEP, headAngle: 0, headElev: 0,         // eyes swapped, head tracking reversed: as the other viewers start
+    swap: true, head: 2, depth: 3 * STEP, reach: 0.6, headAngle: 0, headElev: 0,         // eyes swapped, head tracking reversed: as the other viewers start
     drags: new Map(), moves: new Map(), pokes: new Map(), down: new Map(), pull: null, dots: [], cursors: [], fps: 0, second: 0, count: 0, frames: 0,
-    panel: new Board(PANEL, 4, 250, 118), side: new Board(side(), 1, 400, 116), pages: new Board(PAGES, 1, 330, 95),
+    panel: new Board(PANEL, 4, 250, 118), side: new Board(side(), 1, 400, 116), pages: new Board(pages(), 1, 330, 95),
     labelCanvas: Object.assign(document.createElement("canvas"), { width: 1280, height: 96 }), labelTex: null, caption: "",
     grey: gpu.colourTexture([110, 110, 120]), blue: gpu.colourTexture([90, 220, 255]), white: gpu.colourTexture([255, 255, 255]) };
   const layer = new XRWebGLLayer(session, gl, { antialias: true, framebufferScaleFactor: scale });

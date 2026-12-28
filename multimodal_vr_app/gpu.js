@@ -35,6 +35,10 @@ const SHADERS = {
     void main(){ vec2 c=vec2(gl_VertexID&1, gl_VertexID>>1); vec2 d=(c-0.5)*vec2(aspect,1.);
       gl_Position=VP*vec4(2.*d*grow,Z,1.); d=vec2(roll.x*d.x-roll.y*d.y, roll.y*d.x+roll.x*d.y); uv=d/vec2(aspect,1.)+0.5; }`,
     `in vec2 uv; uniform mediump sampler2DArray pic; uniform float layer; out vec4 o; void main(){ o=vec4(texture(pic,vec3(uv,layer)).rgb,1.); }`],
+  // ---- a photograph laid on the plane of the paper, seen from anywhere: `to` takes a place to where the photo shows it
+  sheet: [`uniform mat4 VPM; uniform vec2 corner[4]; uniform float Z; uniform mat4x3 to; out vec3 q;
+    void main(){ vec4 p=vec4(corner[gl_VertexID],Z,1.); q=to*p; gl_Position=VPM*p; }`,
+    `in vec3 q; uniform mediump sampler2DArray pic; uniform float layer; out vec4 o; void main(){ o=vec4(texture(pic,vec3(q.xy/q.z,layer)).rgb,1.); }`],
   tiles: [null,                          // same corners as `block`
     `in vec2 uv; uniform highp usampler2D page; uniform sampler2D pal; uniform int first; uniform ivec2 size; out vec4 o;
     vec3 px(ivec2 p){
@@ -194,6 +198,13 @@ export class Gpu {
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
   }
 
+  drawSheet(s, i, VPM, place, Z) {
+    const gl = this.gl, u = this.use("sheet");
+    gl.uniformMatrix4fv(u.VPM, false, VPM); gl.uniform2fv(u.corner, place.corners); gl.uniformMatrix4x3fv(u.to, false, place.to); gl.uniform1f(u.Z, Z);
+    this.bind(0, gl.TEXTURE_2D_ARRAY, s.tex); gl.uniform1i(u.pic, 0); gl.uniform1f(u.layer, i);
+    gl.bindVertexArray(this.empty); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+  }
+
   // ---- the live flower
   loadLive(L, paint, backdrop) {
     const gl = this.gl, A = L.arrays, n = A.position.length / 3;
@@ -202,7 +213,7 @@ export class Gpu {
       gl.vertexAttribPointer(i, size, type, norm, stride, at); if (each) gl.vertexAttribDivisor(i, 1); };
     const vao = make => { const v = gl.createVertexArray(); gl.bindVertexArray(v); make(); gl.bindVertexArray(null); return v; };
     const pos = buf(A.position), uv = buf(A.uv);
-    const live = this.live = { L, triangles: A.triangles.length, lines: A.lines.length / 6, points: A.points.length / 3 };
+    const live = this.live = { L, triangles: A.triangles.length, flower: L.flower_indices || A.triangles.length, lines: A.lines.length / 6, points: A.points.length / 3 };
     live.mesh = vao(() => { attr(0, pos, 3, gl.FLOAT, false, 0, 0); attr(1, uv, 4, gl.UNSIGNED_SHORT, true, 0, 0); buf(A.triangles, gl.ELEMENT_ARRAY_BUFFER); });
     const seg = buf(A.lines), segCol = buf(A.lines_colour);
     live.lineArray = vao(() => { attr(0, seg, 3, gl.FLOAT, false, 24, 0, 1); attr(1, seg, 3, gl.FLOAT, false, 24, 12, 1); attr(2, segCol, 4, gl.UNSIGNED_BYTE, true, 0, 0, 1); });
@@ -222,11 +233,12 @@ export class Gpu {
     gl.generateMipmap(gl.TEXTURE_2D);
     const aniso = gl.getExtension("EXT_texture_filter_anisotropic");
     if (aniso) gl.texParameterf(gl.TEXTURE_2D, aniso.TEXTURE_MAX_ANISOTROPY_EXT, 4);
+    this.bytes += 1024 * rows * 4 * slices + paint.width * paint.height * 5.4 + A.position.byteLength + A.uv.byteLength + A.triangles.byteLength;
+    if (!backdrop) return;               // (the yellow flower has neither a backdrop nor splats)
     const card = this.blockStore({ gl: 0, bytes: backdrop.width * backdrop.height * 4 }, backdrop.width, backdrop.height, 1);
     gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, 0, 0, 0, card.w, card.h, 1, gl.RGBA, gl.UNSIGNED_BYTE, backdrop);
     live.card = card;
     this.loadSplats(A.splat_position, A.splat);
-    this.bytes += 1024 * rows * 4 * slices + paint.width * paint.height * 5.4 + A.position.byteLength + A.uv.byteLength + A.triangles.byteLength;
   }
   loadSplats(P, S) {
     const gl = this.gl, n = P.length / 3, h = Math.ceil(2 * n / 2048), data = new Uint32Array(2048 * h * 4);
@@ -268,7 +280,7 @@ export class Gpu {
   drawLive(what, P, V, M, spin, view, room, D, { from = D, cut = 99, through = false } = {}) {
     // The scan's own backdrop stands behind the two natural-looking ones, as in the pictures. The splat needs it: its
     // soft edges were trained against it and look like a pale halo on black.
-    if (what === 1 || what === 4) this.drawPicture(this.live.card, 0, M4.mul(M4.mul(P, V), room), D, 0, D + 1.7, (from + 1.7) / from);
+    if (this.live.card && (what === 1 || what === 4)) this.drawPicture(this.live.card, 0, M4.mul(M4.mul(P, V), room), D, 0, D + 1.7, (from + 1.7) / from);
     const gl = this.gl, live = this.live, VM = M4.mul(V, M), VPM = M4.mul(P, VM);
     const unit = Math.hypot(M[0], M[1], M[2]), perUnit = unit * P[5] * view[1] / 2;      // pixels per rig unit at distance 1
     const eye = M4.apply(M4.rigidInverse(VM), [0, 0, 0]);
@@ -287,7 +299,11 @@ export class Gpu {
       gl.uniform1f(u.cut, cut); gl.uniformMatrix4fv(u.VPM, false, VPM); gl.uniform3f(u.turn, Math.floor(a) % n, a - Math.floor(a), n); gl.uniform1f(u.top, live.L.light_top);
       this.bind(0, gl.TEXTURE_2D, live.paint); gl.uniform1i(u.paint, 0);
       this.bind(1, gl.TEXTURE_2D_ARRAY, live.light); gl.uniform1i(u.light, 1);
-      gl.bindVertexArray(live.mesh); gl.drawElements(gl.TRIANGLES, live.triangles, gl.UNSIGNED_INT, 0); gl.bindVertexArray(null);
+      gl.bindVertexArray(live.mesh); gl.drawElements(gl.TRIANGLES, live.flower, gl.UNSIGNED_INT, 0);
+      if (live.flower < live.triangles) {                                   // paper: only from above, so that the flower can be seen from below
+        gl.enable(gl.CULL_FACE); gl.drawElements(gl.TRIANGLES, live.triangles - live.flower, gl.UNSIGNED_INT, 4 * live.flower); gl.disable(gl.CULL_FACE);
+      }
+      gl.bindVertexArray(null);
       return;
     }
     const marks = fade => {
@@ -304,7 +320,7 @@ export class Gpu {
     const u = this.use("depth");
     gl.uniform1f(u.cut, cut); gl.uniformMatrix4fv(u.VPM, false, VPM);
     gl.colorMask(false, false, false, false); gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(1.5, 4);
-    gl.bindVertexArray(live.mesh); gl.drawElements(gl.TRIANGLES, live.triangles, gl.UNSIGNED_INT, 0);
+    gl.bindVertexArray(live.mesh); gl.drawElements(gl.TRIANGLES, live.flower, gl.UNSIGNED_INT, 0);
     gl.colorMask(true, true, true, true); gl.disable(gl.POLYGON_OFFSET_FILL);
     marks(1);
     gl.bindVertexArray(null);

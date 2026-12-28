@@ -10,4 +10,5 @@ exclude:
   - examples/360_scan_flower_bud
   - examples/360_scan_led
   - examples/2018_heart
+  - examples/raster_scan_yellow_flower
   - polyjet_print/files
