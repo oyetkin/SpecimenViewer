@@ -34,6 +34,7 @@ Layers 1 and 5 come from photographs alone. Layers 2 to 4 come from the fitted m
 | 1 Real scan | 288 photographs from 17 × 17 places straight above | None: *Live 3D* is grey |
 | 2 Blender render | The same 17 × 17 places | The [Blender model](../yellow_flower/), light and shadow included |
 | 3 Wireframe, 4 Point cloud | None: *Pictures* is grey | Yes |
+| 5 [Light field](../light_field/#planar-scan-the-yellow-flower) | None: *Pictures* is grey | The photographs of layer 1, looked up through the height of the flower |
 
 The original scan was performed by Bünyamin Emre Efe.
 
@@ -43,6 +44,13 @@ This flower did not turn, the camera moved over it, so two things work different
   your head picks others. *Swap eyes* and *Head* are not needed and grey. Nothing is blended.
 - **The window is small.** The photographs span about 2½ degrees, a little less than the 3 degrees between two eyes at 1.2 m. By default a head or eye movement therefore counts 0.6 times. *Depth − / +* changes that: more depth, or more room to move the head.
   Eyes that see photographs from different columns also see moments up to 3 minutes apart, while the flower sagged a little.
+
+**Light field (layer 5)** is the way to see the photographs themselves in full depth. Each eye gets the photograph nearest to its direction, bent to the flower's measured shape, so head and eyes count fully
+and the view carries on up to 25° past the window. It needs 1.4 MB more: the photographs are the ones of layer 1.
+
+![Left and right eye in the light field](images/light_field.jpg)
+
+*Light field, left and right eye in the emulated headset.*
 
 The sun stands still with the flower, so its light is baked into the paint once. From below, the paper disappears to show the underside, which was baked with a soft light from below.
 The files take about 5 MB for the live model, 29 MB for the photographs (41 dB) and 31 MB for the renders.
@@ -153,6 +161,7 @@ the frame rate (the yellow model has 288,000 triangles) and whether its browser 
 | `data/`, `yellow/` | KTX2 rings, live flower, paint, palettes; the same for the yellow flower |
 | `tools/pack_textures.py`, `tools/bake_model.py` | Make `data/` |
 | `tools/bake_yellow.py` | Makes `yellow/`; the commands are at its top |
+| `tools/bake_lightfield.py` | Makes `yellow/field*`, the light field |
 | `lib/` | Basis Universal transcoder, unchanged, Apache 2.0 |
 
 ```bash

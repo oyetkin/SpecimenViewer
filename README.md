@@ -86,6 +86,12 @@ It also has a [yellow flower](https://oyetkin.github.io/SpecimenViewer/multimoda
 The yellow flower was not on a turntable: a stepper rig took 288 photographs from straight above, through a window of about 2½ degrees.
 [`yellow_flower/`](yellow_flower/) turns them into a Blender scene, using the parallax and the shadows. The underside is made up.
 
+The same photographs also make a [light field](light_field/#planar-scan-the-yellow-flower): move the viewpoint and [change the focus afterwards](https://oyetkin.github.io/SpecimenViewer/experiments/light_field/yellow_flower.html).
+
+[![Light field views](light_field/images/yellow/views.jpg)](light_field/)
+
+*Made from the photographs. Pink: sheet that no photograph saw.*
+
 ## From a scan to a Blender model with one command
 
 [![Photographs above, the Blender model below](blender_model_creator/images/white_flower.jpg)](blender_model_creator/)
