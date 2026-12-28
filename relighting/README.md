@@ -1,4 +1,15 @@
-# Relighting the seedling: Gaussian splat with the light taken out
+# Relighting: taking the light out of a scan
+
+| Specimen | How its light was told from its colour | Result |
+|---|---|---|
+| **Seedling** (this page) | It turned under a fixed lamp, so the light moved over it | Relightable splat |
+| **[Yellow flower](yellow_flower/)** | It stood still in the sun, but its 15 petals point in 15 directions; shadows are cut out petal by petal | One clean paint for a relightable splat, a Blender model and a light field |
+
+![Yellow flower: photograph, light removed, lit again, soft lamp](yellow_flower/images/before_after.jpg)
+
+*The yellow flower. Original scan by Bünyamin Emre Efe. Everything below is about the seedling.*
+
+# The seedling: Gaussian splat with the light taken out
 
 The [earlier seedling splat](../gaussian_splatting/) stores each splat's colour exactly as
 photographed, so the microscope lamp, its shadows and its highlights are baked into the leaf.
@@ -135,4 +146,4 @@ splat run of the same scan, so run `gaussian_splatting/train.py` first for a new
 | `relight_core.py` | light, shading, visual hull, visibility, lamps |
 | `train_relight.py` | training and held-out scores |
 | `render_relight.py` | pictures, video, web viewer data, unlit .ply |
-| `../experiments/gaussian_splatting/relight.html` | web viewer with the movable lamp |
+| `../experiments/gaussian_splatting/relight.html` | web viewer with the movable lamp, for both specimens |

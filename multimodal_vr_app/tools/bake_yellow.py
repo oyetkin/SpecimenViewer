@@ -3,6 +3,7 @@
     pip install bpy numpy scipy pillow opencv-python-headless          # Python 3.13
     python ../yellow_flower/render_views.py --out /tmp/yellow_views    # the pictures of layer 2, about half an hour
     python tools/bake_yellow.py live                                   # yellow/live.json, live.bin.gz, paint.webp
+    python tools/bake_yellow.py live --clean                           # yellow/clean/, after relighting/yellow_flower/delight.py
     python tools/bake_yellow.py pictures --basisu path/to/basisu --renders /tmp/yellow_views
 
 The sun stands still with the flower, so Cycles bakes the finished colour of both sides of everything: into a picture
@@ -33,6 +34,9 @@ PIVOT = np.array([0, 0, 9.0])                   # mm: the point the view turns a
 SHEET = (-52, 47, -50, 62)                      # mm: the part of the paper that is kept, a little more than all photos show
 ATLAS = 2048
 LINE = {"Petal": (1.0, 0.80, 0.18), "Bud": (1.0, 0.58, 0.12), "Open": (1.0, 0.66, 0.16), "Bract": (0.45, 0.8, 0.35), "Receptacle": (0.4, 0.7, 0.35), "Stem": (0.45, 0.75, 0.4)}
+
+
+GAIN = [1.75, 1.9, 1.75]                                        # clean model: exposure, so that a petal facing the light is about as bright as its paint
 
 
 def units(fr):
@@ -154,28 +158,36 @@ def edges_of(ob, v):
 
 
 def live(a):
+    out = os.path.join(OUT, "clean") if a.clean else OUT
     import bpy
     import build_scene as B
-    sc, fr = B.build(B.load_light(), B.load_paint(), B.load_relief())
+    if a.clean:                                                 # paint without light, soft lamp, no paper: relighting/yellow_flower
+        sys.path.insert(0, os.path.join(ROOT, "relighting/yellow_flower"))
+        import scene
+        sc, fr = scene.clean_scene()
+    else:
+        sc, fr = B.build(B.load_light(), B.load_paint(), B.load_relief())
     fov, s = units(fr)
     bpy.data.objects["Down (assumed)"].hide_render = True       # hairs would only leave dark specks in colours kept per vertex
     ground = []
     x0, x1, y0, y1 = SHEET
-    paper = bpy.data.objects["Paper"]
-    me = bpy.data.meshes.new("Sheet")
-    me.from_pydata([(x0, y0, 0), (x1, y0, 0), (x1, y1, 0), (x0, y1, 0)], [], [(0, 1, 2, 3)])
-    me.materials.append(paper.data.materials[0])
-    set_uv(me, np.array([(0, 0), (1, 0), (1, 1), (0, 1)], float))
-    paper.data = me
-    ground.append(paper)
-    block = bpy.data.objects["Clear block with tape"]
-    me = bpy.data.meshes.new_from_object(block.evaluated_get(bpy.context.evaluated_depsgraph_get()))
-    block.modifiers.clear()
-    block.data = me
-    v = coords(block)
-    lo, hi = v.min(0), v.max(0)
-    set_uv(me, 0.02 + 0.96 * (v[:, :2] - lo[:2]) / (hi - lo)[:2])
-    ground.append(block)
+    paper = block = None
+    if not a.clean:
+        paper = bpy.data.objects["Paper"]
+        me = bpy.data.meshes.new("Sheet")
+        me.from_pydata([(x0, y0, 0), (x1, y0, 0), (x1, y1, 0), (x0, y1, 0)], [], [(0, 1, 2, 3)])
+        me.materials.append(paper.data.materials[0])
+        set_uv(me, np.array([(0, 0), (1, 0), (1, 1), (0, 1)], float))
+        paper.data = me
+        ground.append(paper)
+        block = bpy.data.objects["Clear block with tape"]
+        me = bpy.data.meshes.new_from_object(block.evaluated_get(bpy.context.evaluated_depsgraph_get()))
+        block.modifiers.clear()
+        block.data = me
+        v = coords(block)
+        lo, hi = v.min(0), v.max(0)
+        set_uv(me, 0.02 + 0.96 * (v[:, :2] - lo[:2]) / (hi - lo)[:2])
+        ground.append(block)
     petals = [o for o in sc.objects if o.name.startswith("Petal")]
     for o in petals:
         n = len(o.data.vertices) // 81
@@ -192,11 +204,13 @@ def live(a):
     green = [o for o in small if o.name.startswith(("Bract", "Stem", "Receptacle ("))]
     pics = bake(petals + ground, "IMAGE_TEXTURES", a.samples, size, (0,))
     dots = bake([o for o in small if o not in green], "VERTEX_COLORS", a.samples)
-    light_below(sc, True, ground)
+    if not a.clean:
+        light_below(sc, True, ground)
     for name, q in bake(petals, "IMAGE_TEXTURES", a.samples, size, (1,)).items():
         pics[name] += q
     dots |= bake(green, "VERTEX_COLORS", a.samples)
-    light_below(sc, False, ground)
+    if not a.clean:
+        light_below(sc, False, ground)
 
     # one sheet with all the baked pictures; a white spot for the parts coloured per vertex
     sheet, x, y, row, place = np.ones((2 * ATLAS, ATLAS, 3), np.float32), 16, 0, 16, {}
@@ -217,7 +231,7 @@ def live(a):
     P, N, C, lines, tint = [], [], [], [], []
     rng = np.random.default_rng(1)
     for o in petals + small + ground:
-        if o is ground[0]:
+        if ground and o is ground[0]:
             flower = sum(map(len, tri)) * 3
         v = coords(o)
         me = o.data
@@ -291,13 +305,15 @@ def live(a):
     put("triangles", np.concatenate(tri).astype(np.uint32))
     lt = np.stack([np.concatenate(q) for q in light])[:, None]
     put("light", (np.sqrt((lt / top).clip(0, 1)) * 255).round().astype(np.uint8))
-    os.makedirs(OUT, exist_ok=True)
-    Image.fromarray((sheet * 255 + 0.5).astype(np.uint8)).save(os.path.join(OUT, "paint.webp"), quality=92, method=6)
-    with open(os.path.join(OUT, "live.bin.gz"), "wb") as f:
+    if a.clean:
+        flower = sum(map(len, tri)) * 3
+    os.makedirs(out, exist_ok=True)
+    Image.fromarray((sheet * 255 + 0.5).astype(np.uint8)).save(os.path.join(out, "paint.webp"), quality=92, method=6)
+    with open(os.path.join(out, "live.bin.gz"), "wb") as f:
         f.write(gzip.compress(b"".join(blob), 9, mtime=0))
     rig = dict(elev_deg=0, tilt_deg=0, axis_x=0, fov_deg=fov)
-    with open(os.path.join(OUT, "live.json"), "w") as f:
-        json.dump(dict(arrays=table, light_top=top, angles=1, rig=rig, flower_indices=int(flower), ground_z=float(PIVOT[2] * s)), f, indent=1)
+    with open(os.path.join(out, "live.json"), "w") as f:
+        json.dump(dict(arrays=table, light_top=top, angles=1, rig=rig, flower_indices=int(flower), ground_z=float(PIVOT[2] * s)) | (dict(gain=GAIN) if a.clean else {}), f, indent=1)
     print(f"{base:,} vertices, {sum(map(len, tri)):,} triangles, {len(P):,} points, {sum(map(len, lines)):,} lines, sheet {ATLAS}x{H}, brightest {top:.2f}")
 
 
@@ -367,6 +383,7 @@ def pictures(a):
 if __name__ == "__main__":
     p = argparse.ArgumentParser()
     p.add_argument("what", choices=("live", "pictures"))
+    p.add_argument("--clean", action="store_true", help="live: the flower without the light of the photos, into yellow/clean/")
     p.add_argument("--samples", type=int, default=96)
     p.add_argument("--density", type=float, default=11.0, help="points per square millimetre")
     p.add_argument("--basisu", default="", help="leave out to write pictures.json only")

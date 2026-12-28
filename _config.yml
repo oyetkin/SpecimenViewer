@@ -13,6 +13,7 @@ exclude:
   - examples/raster_scan_yellow_flower
   - yellow_flower/yellow_flower.blend
   - yellow_flower/fit
+  - relighting/yellow_flower/yellow_flower_clean.blend
   - light_field/demo/purple_flower_build
   - light_field/demo/purple_flower_lightfield.html
   - polyjet_print/files

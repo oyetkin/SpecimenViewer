@@ -1,6 +1,6 @@
 // VR: the specimen stands 1.2 m ahead, in the same place whether it is a pair of pictures or the live flower.
-import { state, S, STEP, L, gpu, NAMES, SPLAT, FIELD, drawField, pace, has, seeThrough, canSeeThrough, turnBy, tiltTo, show, plan, wanted, tick, uploadSome, loaded, column, rowOf, stepCount,
-  spec, otherFlower, drawGrid, turnTo, readyPictures, liveMatrix, spinOf, sortSplats, lensDistance, resume, mark, ground } from "./app.js";
+import { state, S, STEP, L, gpu, NAMES, SPLAT, isField, drawField, drawLayer, canLight, nextLight, LIGHTS, pace, has, seeThrough, canSeeThrough, turnBy, tiltTo, show, plan, wanted, tick, uploadSome, loaded, column, rowOf, stepCount,
+  spec, otherFlower, drawGrid, turnTo, readyPictures, liveMatrix, sortSplats, lensDistance, resume, mark, ground } from "./app.js";
 import { M4 } from "./gpu.js";
 
 const V = {
@@ -56,14 +56,14 @@ const PANEL = [
   { t: "Size −", act: () => size(xr.scale / 1.25) },
   { t: "Size +", act: () => size(xr.scale * 1.25) },
   { t: "Reset size", act: () => size(1) },
-  { t: "Spin", act: () => { xr.spin = !xr.spin; }, on: () => xr.spin, dim: () => wanted().layer === FIELD },
+  { t: "Spin", act: () => { xr.spin = !xr.spin; }, on: () => xr.spin, dim: () => isField(wanted().layer) },
   { t: "Lower", act: () => { tiltTo(state.elev - 5); plan(); } },
   { t: "Higher", act: () => { tiltTo(state.elev + 5); plan(); } },
   { t: "Recenter", act: () => { xr.place = null; xr.now = true; } },
   { t: "Exit VR", act: () => xr.session.end() },
 ];
 const side = () => NAMES.map((t, i) => ({ t, act: () => show(i), on: () => wanted().layer === i }))
-  .concat({ t: "Transparent", act: () => seeThrough(!state.through), on: () => state.through, dim: () => !canSeeThrough() });
+  .concat({ t: "Transparent", act: () => seeThrough(!state.through), on: () => state.through, dim: () => !canSeeThrough() }, ...(spec.grid ? [{ t: () => LIGHTS[state.light].t, act: () => nextLight(), dim: () => !canLight() }] : []));
 const pages = () => links().map(([t, url]) => ({ t, act: () => { location.href = url; } }));
 const nextLayer = d => show((wanted().layer + d + NAMES.length) % NAMES.length);
 const size = f => { xr.scale = Math.max(MIN, Math.min(MAX, f)); };
@@ -117,7 +117,7 @@ function quads() {
     handle: { c: V.add(panel, V.mul(pv, ph / 2 + 0.02)), u: r, v: pv, w: 0.18, h: 0.028, tex: xr.grey },
     pages: { c: V.sub(panel, V.mul(r, 0.15 + 0.015 + 0.055)), u: r, v: pv, w: 0.11, h: ph, board: xr.pages },
     label: { c: V.add(photo, [0, -h / 2 - 0.06 - (state.live ? 0.13 * xr.scale : 0), 0]), u: r, v: up, w: 0.8, h: 0.06, tex: xr.labelTex },
-    side: { c: V.add(photo, V.mul(r, w * spec.wide / 2 + 0.03 + 0.15)), u: r, v: up, w: 0.3, h: 0.0875 * xr.side.items.length, board: xr.side },
+    side: { c: V.add(photo, V.mul(r, w * spec.wide / 2 + 0.03 + 0.15)), u: r, v: up, w: 0.3, h: (xr.side.items.length > 7 ? 0.072 : 0.0875) * xr.side.items.length, board: xr.side },
   };
   for (const b of [q.panel, q.pages, q.side]) b.tex = b.board.tex;
   return [q.panel, q.handle, q.pages, q.label, q.side];
@@ -203,7 +203,7 @@ function input(frame, dt) {
       if (Math.abs(m[1]) > 0.01) tiltTo(d.elev - m[1] / 0.5 * 95 * Math.min(1, 2 * pace()));
     }
   }
-  if (xr.spin && !held.length && state.layer !== FIELD) turnBy(30 * dt);
+  if (xr.spin && !held.length && !isField(state.layer)) turnBy(30 * dt);
 }
 function selectStart(e) {
   if (!xr.q) return;
@@ -268,8 +268,8 @@ function vrFrame(now, frame) {
     const Vm = view.transform.inverse.matrix, VP = M4.mul(view.projectionMatrix, Vm);
     gl.viewport(vp.x, vp.y, vp.width, vp.height);
     gpu.drawQuads(VP);
-    if (M && state.layer === FIELD) xr.field = drawField(VP, M4.mul(Vm, M), M);
-    else if (M) gpu.drawLive(state.layer, view.projectionMatrix, Vm, M, spinOf(state.layer), [vp.width, vp.height], room, lensDistance(), { from: 1.2 / (0.4 * xr.scale), cut: spec.cut, through: state.through });
+    if (M && isField(state.layer)) xr.field = drawField(VP, M4.mul(Vm, M), M);
+    else if (M) drawLayer(view.projectionMatrix, Vm, M, [vp.width, vp.height], room, { from: 1.2 / (0.4 * xr.scale), cut: spec.cut });
     else if (pics && spec.grid) drawGrid(pics, Math.min(i, pics.cols.length - 1), VP, here);
     else if (pics) gpu.drawPicture(pics.store, pics.cols[eye], M4.mul(VP, room), lensDistance(), eyeRoll(pics.cols[eye], pics.row));
   });

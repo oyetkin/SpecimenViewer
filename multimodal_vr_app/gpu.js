@@ -71,10 +71,12 @@ const SHADERS = {
       vec3 a=texelFetch(light,ivec3(p,s*n+int(turn.x)),0).rgb, b=texelFetch(light,ivec3(p,s*n+(int(turn.x)+1)%n),0).rgb;
       return mix(a*a,b*b,turn.y)*top; }
     void main(){ uv=uvs; outer=at(0); inner=at(1); low=pos.y; deep=pos.z; gl_Position=VPM*vec4(pos,1.); }`,
-    `in vec4 uv; in vec3 outer, inner; in float low, deep; uniform float cut, floor_; uniform sampler2D paint; out vec4 o; ${SRGB}
+    `in vec4 uv; in vec3 outer, inner; in float low, deep; uniform float cut, floor_; uniform vec3 gain; uniform sampler2D paint; out vec4 o; ${SRGB}
     void main(){ if(low>cut||deep>floor_) discard; vec2 dx=dFdx(uv.xy), dy=dFdy(uv.xy);      // both sides share their scale: no jump in detail at the edge
       vec3 c=textureGrad(paint, gl_FrontFacing?uv.xy:uv.zw, dx, dy).rgb;
-      o=vec4(srgb(c*(gl_FrontFacing?outer:inner)),1.); }`],
+      c*=gl_FrontFacing?outer:inner;
+      if(gain.x>0.){ c*=gain; float t=max(c.r,max(c.g,c.b)); if(t>.6) c*=(1.-.4*exp((.6-t)/.4))/t; }      // brighter, and bright yellow stays yellow
+      o=vec4(srgb(c),1.); }`],
   // ---- fills the depth only, so that lines and points behind a surface are hidden
   depth: [`in vec3 pos; uniform mat4 VPM; out float low; void main(){ low=pos.y; gl_Position=VPM*vec4(pos,1.); }`, `in float low; uniform float cut; out vec4 o; void main(){ if(low>cut) discard; o=vec4(0.); }`],
   lines: [`in vec3 a, b; in vec4 col; uniform mat4 VPM; uniform vec3 eye; uniform vec2 view; uniform float perUnit, width, cut, fade; out vec4 c; out float across, half_;
@@ -105,6 +107,15 @@ const SHADERS = {
 };
 SHADERS.tiles[0] = SHADERS.block[0];
 
+const word = new Uint32Array(1), real = new Float32Array(word.buffer);
+/** A number as a 16-bit float. */
+function half(v) {
+  real[0] = v;
+  const x = word[0], s = x >>> 16 & 0x8000, e = (x >>> 23 & 255) - 112, m = x & 0x7fffff;
+  if (e <= 0) return e < -10 ? s : s | (m | 0x800000) >> (14 - e);
+  return e > 30 ? s | 0x7bff : s | e << 10 | m >> 13;
+}
+
 const PAGE = 2048, STRIPS = PAGE / 8;    // pages of 256 strips, 1024 pixels wide (see pictures.js)
 
 export class Gpu {
@@ -119,7 +130,7 @@ export class Gpu {
     gl.bindVertexArray(this.quads); gl.bindBuffer(gl.ARRAY_BUFFER, this.quadBuffer);
     for (const [i, n, at] of [[0, 3, 0], [1, 2, 12]]) { gl.enableVertexAttribArray(i); gl.vertexAttribPointer(i, n, gl.FLOAT, false, 20, at); }
     gl.bindVertexArray(null);
-    this.bytes = 0;
+    this.bytes = 0; this.fields = [];
   }
   /** Compiles on first use. Attribute places are fixed by their order in the vertex shader. */
   use(name) {
@@ -220,16 +231,26 @@ export class Gpu {
   }
 
   // ---- the light field: depth of the flower, the sheet behind it, the light of each photograph
-  loadField({ vertices, triangles, corners, lamp }, raw, sheet, lamps) {
-    const gl = this.gl, f = this.field = { corners, count: 3 * triangles, mesh: gl.createVertexArray() };
-    gl.bindVertexArray(f.mesh);
-    [[0, 3, gl.FLOAT, false, new Float32Array(raw, 0, 3 * vertices)], [1, 1, gl.UNSIGNED_BYTE, true, new Uint8Array(raw, 12 * vertices + 12 * triangles, vertices)]].forEach(([i, n, type, norm, data]) => {
-      gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW); gl.enableVertexAttribArray(i); gl.vertexAttribPointer(i, n, type, norm, 0, 0);
-    });
-    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint32Array(raw, 12 * vertices, 3 * triangles), gl.STATIC_DRAW);
-    gl.bindVertexArray(null);
+  /** k: 0 the photographs, 1 the clean ones, which use the same depth and need no evening out. */
+  loadField(k, { vertices, triangles, corners, lamp }, raw, sheet, lamps) {
+    const gl = this.gl, f = this.fields[k] = { corners, count: 3 * triangles, mesh: raw ? gl.createVertexArray() : this.fields[0].mesh };
+    if (raw) {
+      this.fieldMeta = { vertices, triangles, corners, lamp };
+      gl.bindVertexArray(f.mesh);
+      [[0, 3, gl.FLOAT, false, new Float32Array(raw, 0, 3 * vertices)], [1, 1, gl.UNSIGNED_BYTE, true, new Uint8Array(raw, 12 * vertices + 12 * triangles, vertices)]].forEach(([i, n, type, norm, data]) => {
+        gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW); gl.enableVertexAttribArray(i); gl.vertexAttribPointer(i, n, type, norm, 0, 0);
+      });
+      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint32Array(raw, 12 * vertices, 3 * triangles), gl.STATIC_DRAW);
+  gl.bindVertexArray(null);
+    }
     f.sheet = this.texture(gl.TEXTURE_2D, gl.LINEAR, gl.LINEAR_MIPMAP_LINEAR);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, sheet); gl.generateMipmap(gl.TEXTURE_2D);
+    if (!lamps) {                        // neutral
+      f.lamps = this.texture(gl.TEXTURE_2D_ARRAY, gl.LINEAR); f.even = true;
+      gl.texImage3D(gl.TEXTURE_2D_ARRAY, 0, gl.RGBA8, 1, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([128, 128, 128, 255]));
+      this.bytes += sheet.width * sheet.height * 5.4;
+      return;
+    }
     const [w, h] = lamp, n = lamps.height / h, pen = new OffscreenCanvas(w, lamps.height).getContext("2d");
     pen.drawImage(lamps, 0, 0);
     f.lamps = this.texture(gl.TEXTURE_2D_ARRAY, gl.LINEAR);
@@ -237,8 +258,9 @@ export class Gpu {
     this.bytes += raw.byteLength + sheet.width * sheet.height * 5.4 + w * h * n * 4;
   }
   /** Picture i of store s, the lamp-th photograph, which sees places as `to` says. */
-  drawField(s, i, lamp, VPM, to) {
-    const gl = this.gl, f = this.field;
+  drawField(k, s, i, lamp, VPM, to) {
+    const gl = this.gl, f = this.fields[k];
+    if (f.even) lamp = 0;
     this.bind(1, gl.TEXTURE_2D, f.sheet); this.bind(2, gl.TEXTURE_2D_ARRAY, f.lamps); this.bind(0, gl.TEXTURE_2D_ARRAY, s.tex);
     for (const name of ["fieldSheet", "field"]) {
       const u = this.use(name);
@@ -256,14 +278,14 @@ export class Gpu {
   }
 
   // ---- the live flower
-  loadLive(L, paint, backdrop) {
+  loadLive(L, paint, backdrop, set = "live") {
     const gl = this.gl, A = L.arrays, n = A.position.length / 3;
     const buf = (data, target = gl.ARRAY_BUFFER) => { const b = gl.createBuffer(); gl.bindBuffer(target, b); gl.bufferData(target, data, gl.STATIC_DRAW); return b; };
     const attr = (i, b, size, type, norm, stride, at, each) => { gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.enableVertexAttribArray(i);
       gl.vertexAttribPointer(i, size, type, norm, stride, at); if (each) gl.vertexAttribDivisor(i, 1); };
     const vao = make => { const v = gl.createVertexArray(); gl.bindVertexArray(v); make(); gl.bindVertexArray(null); return v; };
     const pos = buf(A.position), uv = buf(A.uv);
-    const live = this.live = { L, triangles: A.triangles.length, flower: L.flower_indices || A.triangles.length, lines: A.lines.length / 6, points: A.points.length / 3 };
+    const live = this[set] = { L, triangles: A.triangles.length, flower: L.flower_indices || A.triangles.length, lines: A.lines.length / 6, points: A.points.length / 3 };
     live.mesh = vao(() => { attr(0, pos, 3, gl.FLOAT, false, 0, 0); attr(1, uv, 4, gl.UNSIGNED_SHORT, true, 0, 0); buf(A.triangles, gl.ELEMENT_ARRAY_BUFFER); });
     const seg = buf(A.lines), segCol = buf(A.lines_colour);
     live.lineArray = vao(() => { attr(0, seg, 3, gl.FLOAT, false, 24, 0, 1); attr(1, seg, 3, gl.FLOAT, false, 24, 12, 1); attr(2, segCol, 4, gl.UNSIGNED_BYTE, true, 0, 0, 1); });
@@ -291,23 +313,33 @@ export class Gpu {
     this.loadSplats(A.splat_position, A.splat);
   }
   loadSplats(P, S) {
-    const gl = this.gl, n = P.length / 3, h = Math.ceil(2 * n / 2048), data = new Uint32Array(2048 * h * 4);
-    const f32 = new Float32Array(1), bits = new Uint32Array(f32.buffer);
-    const half = v => { f32[0] = v; const x = bits[0], s = x >>> 16 & 0x8000, e = (x >>> 23 & 255) - 112, m = x & 0x7fffff;
-      if (e <= 0) return e < -10 ? s : s | (m | 0x800000) >> (14 - e); return e > 30 ? s | 0x7bff : s | e << 10 | m >> 13; };
-    const place = new Uint32Array(P.buffer, P.byteOffset, P.length);
-    for (let i = 0; i < n; i++) {
+    this.live.splat = this.splatArrays(P.length / 3, i => P.subarray(3 * i, 3 * i + 3), i => {
       const b = 56 * i, s = [0, 1, 2].map(k => Math.exp(2 * (S[b + k] / 255 * 8 - 9)) * 1e4);
       let q = [0, 1, 2, 3].map(k => (S[b + 3 + k] - 128) / 127); const l = Math.hypot(...q); q = q.map(v => v / l);
       const [r, x, y, z] = q;
       const R = [[1 - 2 * (y * y + z * z), 2 * (x * y - r * z), 2 * (x * z + r * y)], [2 * (x * y + r * z), 1 - 2 * (x * x + z * z), 2 * (y * z - r * x)],
                  [2 * (x * z - r * y), 2 * (y * z + r * x), 1 - 2 * (x * x + y * y)]];
-      const c = (a, d) => half(R[a][0] * R[d][0] * s[0] + R[a][1] * R[d][1] * s[1] + R[a][2] * R[d][2] * s[2]);
-      const at = 8 * i;
-      data[at] = place[3 * i]; data[at + 1] = place[3 * i + 1]; data[at + 2] = place[3 * i + 2];
-      data[at + 4] = c(0, 0) | c(0, 1) << 16; data[at + 5] = c(0, 2) | c(1, 1) << 16; data[at + 6] = c(1, 2) | c(2, 2) << 16;
+      const c = (a, d) => R[a][0] * R[d][0] * s[0] + R[a][1] * R[d][1] * s[1] + R[a][2] * R[d][2] * s[2];
+      return [c(0, 0), c(0, 1), c(0, 2), c(1, 1), c(1, 2), c(2, 2)];
+    });
+  }
+  /** Splats that come with their covariances, in the units of relighting/yellow_flower (H.app: the way from there to here). */
+  loadLitSplats(H, raw) {
+    const at = {}; let o = 4 + new DataView(raw).getUint32(0, true);
+    for (const [k, type, size] of H.arrays) { at[k] = o; o += type === "uint8" ? size : 4 * size; }
+    const n = H.n, p = new Float32Array(raw, at.pos, 3 * n), c = new Float32Array(raw, at.cov, 6 * n), s = H.app, k = s * s * 1e4;
+    // app = s * (x, -z, y)
+    this.clean.splat = this.splatArrays(n, i => [s * p[3 * i], -s * p[3 * i + 2], s * p[3 * i + 1]],
+      i => { const [xx, xy, xz, yy, yz, zz] = c.subarray(6 * i, 6 * i + 6); return [xx * k, -xz * k, xy * k, zz * k, -yz * k, yy * k]; });
+  }
+  splatArrays(n, place, cov) {
+    const gl = this.gl, h = Math.ceil(2 * n / 2048), data = new Uint32Array(2048 * h * 4), f32 = new Float32Array(data.buffer);
+    for (let i = 0; i < n; i++) {
+      const at = 8 * i, c = cov(i).map(half);
+      f32.set(place(i), at);
+      data[at + 4] = c[0] | c[1] << 16; data[at + 5] = c[2] | c[3] << 16; data[at + 6] = c[4] | c[5] << 16;
     }
-    const sp = this.live.splat = { n, shown: 0, tex: this.texture(gl.TEXTURE_2D, gl.NEAREST), order: gl.createBuffer(), colour: gl.createBuffer() };
+    const sp = { n, shown: 0, tex: this.texture(gl.TEXTURE_2D, gl.NEAREST), order: gl.createBuffer(), colour: gl.createBuffer() };
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32UI, 2048, h, 0, gl.RGBA_INTEGER, gl.UNSIGNED_INT, data);
     sp.array = gl.createVertexArray(); gl.bindVertexArray(sp.array);
     gl.bindBuffer(gl.ARRAY_BUFFER, sp.order); gl.bufferData(gl.ARRAY_BUFFER, 4 * n, gl.DYNAMIC_DRAW);
@@ -316,9 +348,10 @@ export class Gpu {
     gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 4, gl.UNSIGNED_BYTE, true, 0, 0); gl.vertexAttribDivisor(1, 1);
     gl.bindVertexArray(null);
     this.bytes += data.byteLength + 8 * n;
+    return sp;
   }
-  sortedSplats({ order, colour }) {
-    const gl = this.gl, sp = this.live.splat;
+  sortedSplats({ order, colour }, set = "live") {
+    const gl = this.gl, sp = this[set].splat;
     gl.bindBuffer(gl.ARRAY_BUFFER, sp.order); gl.bufferData(gl.ARRAY_BUFFER, order, gl.DYNAMIC_DRAW);
     gl.bindBuffer(gl.ARRAY_BUFFER, sp.colour); gl.bufferData(gl.ARRAY_BUFFER, colour, gl.DYNAMIC_DRAW);
     sp.shown = order.length;
@@ -327,16 +360,17 @@ export class Gpu {
    *  spin: its turntable angle; view: the eye's picture size in pixels. room: where the scan camera stands. from: how far
    *  the viewer is from the axis, in rig units. cut: the putty ends this far below the axis. through: lines and points also
    *  show, fainter, where a surface hides them. */
-  drawLive(what, P, V, M, spin, view, room, D, { from = D, cut = 99, through = false } = {}) {
+  drawLive(what, P, V, M, spin, view, room, D, { from = D, cut = 99, through = false, set = "live" } = {}) {
+    if (!this[set]) return;              // still on its way
     // The scan's own backdrop stands behind the two natural-looking ones, as in the pictures. The splat needs it: its
     // soft edges were trained against it and look like a pale halo on black.
-    if (this.live.card && (what === 1 || what === 4)) this.drawPicture(this.live.card, 0, M4.mul(M4.mul(P, V), room), D, 0, D + 1.7, (from + 1.7) / from);
-    const gl = this.gl, live = this.live, VM = M4.mul(V, M), VPM = M4.mul(P, VM);
+    if (this[set].card && (what === 1 || what === 4)) this.drawPicture(this[set].card, 0, M4.mul(M4.mul(P, V), room), D, 0, D + 1.7, (from + 1.7) / from);
+    const gl = this.gl, live = this[set], VM = M4.mul(V, M), VPM = M4.mul(P, VM);
     const unit = Math.hypot(M[0], M[1], M[2]), perUnit = unit * P[5] * view[1] / 2;      // pixels per rig unit at distance 1
     const eye = M4.apply(M4.rigidInverse(VM), [0, 0, 0]);
     if (what === 4) {
       const u = this.use("splat"), sp = live.splat;
-      if (!sp.shown) return;
+      if (!sp || !sp.shown) return;
       gl.uniform1f(u.cut, cut); gl.uniformMatrix4fv(u.VM, false, VM); gl.uniformMatrix4fv(u.P, false, P); gl.uniform2f(u.view, ...view);
       this.bind(0, gl.TEXTURE_2D, sp.tex); gl.uniform1i(u.data, 0);
       gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(false);
@@ -346,7 +380,7 @@ export class Gpu {
     }
     if (what === 1) {
       const u = this.use("mesh"), n = live.L.angles, a = ((spin / 360 * n) % n + n) % n;
-      gl.uniform1f(u.cut, cut); gl.uniformMatrix4fv(u.VPM, false, VPM); gl.uniform3f(u.turn, Math.floor(a) % n, a - Math.floor(a), n); gl.uniform1f(u.top, live.L.light_top);
+      gl.uniform1f(u.cut, cut); gl.uniformMatrix4fv(u.VPM, false, VPM); gl.uniform3f(u.turn, Math.floor(a) % n, a - Math.floor(a), n); gl.uniform1f(u.top, live.L.light_top); gl.uniform3f(u.gain, ...(live.L.gain || [0, 0, 0]));
       this.bind(0, gl.TEXTURE_2D, live.paint); gl.uniform1i(u.paint, 0);
       this.bind(1, gl.TEXTURE_2D_ARRAY, live.light); gl.uniform1i(u.light, 1);
       // Paper and block are there only for an eye above them, so that the flower can be seen from below, and the made-up

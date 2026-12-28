@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Relightable seedling splat</title>
+<title>Relightable splat</title>
 <style>
   html, body { margin: 0; height: 100%; background: #17191b; color: #ddd; font: 14px system-ui, sans-serif; overflow: hidden; }
   canvas { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; cursor: grab; }
@@ -11,17 +11,21 @@
   #ui fieldset { border: 0; padding: 0; margin: 0 0 6px; }
   #ui label { display: block; margin: 4px 0; }
   #ui input[type=range] { width: 100%; margin: 2px 0 4px; }
-  #lamp[hidden] { display: none; }
+  [hidden] { display: none !important; }
   #msg { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; pointer-events: none; }
-  small { color: #aaa; }
+  small { color: #aaa; display: block; }
+  #ui a { color: #9cf; margin-right: 10px; }
+  #ui a.on { color: #fff; font-weight: 600; text-decoration: none; }
+  #pick { margin-bottom: 8px; }
 </style>
 </head>
 <body>
 <canvas id="c"></canvas>
 <div id="ui">
+  <div id="pick"><a href="?scan=seedling_relight">Seedling</a><a href="?scan=yellow_flower_relight">Yellow flower</a></div>
   <fieldset id="modes">
     <label><input type="radio" name="mode" value="unlit"> Light removed</label>
-    <label><input type="radio" name="mode" value="scan"> Estimated microscope light</label>
+    <label><input type="radio" name="mode" value="scan"> <span id="scanlabel">Estimated microscope light</span></label>
     <label><input type="radio" name="mode" value="lamp" checked> My lamp</label>
   </fieldset>
   <div id="lamp">
@@ -32,7 +36,9 @@
     <label><input type="color" id="colour" value="#ffffff"> Lamp colour</label>
     <label><input type="checkbox" id="attach"> Lamp turns with the specimen</label>
   </div>
+  <label id="shade">Shadows <input type="range" id="shadows" min="0" max="1" step="0.01" value="1"></label>
   <small>Drag to turn, Shift+drag to move the lamp, wheel or pinch to zoom.</small>
+  <small id="credit"></small>
 </div>
 <div id="msg">loading…</div>
 <script type="module">
@@ -41,7 +47,11 @@
 // relight_core.shade(); it runs here on the CPU whenever the light or the view changes.
 const $ = id => document.getElementById(id);
 const file = (new URLSearchParams(location.search).get("scan") || "seedling_relight").replace(/[^\w-]/g, "") + ".bin";
-const buf = await fetch(file).then(r => { if (!r.ok) throw r.status; return r.arrayBuffer(); })
+async function unpacked(b) {                 // the larger files are gzipped (some servers unpack them on the way)
+  const h = new Uint8Array(b, 0, 2);
+  return h[0] === 0x1f && h[1] === 0x8b ? new Response(new Blob([b]).stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer() : b;
+}
+const buf = await fetch(file).then(r => { if (!r.ok) throw r.status; return r.arrayBuffer(); }).then(unpacked)
   .catch(e => { $("msg").textContent = "could not load " + file; throw e; });
 const hlen = new DataView(buf).getUint32(0, true);
 const H = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 4, hlen)));
@@ -52,13 +62,21 @@ for (const [name, type, size] of H.arrays) {
   off += A[name].byteLength;
 }
 const { n, m } = H, dirs = H.dirs;
+const BACK = A.albedo_back || null;           // sheets such as petals: a colour for each side
+const BOUNCE = H.bounce || 0;                 // light passed on by what stands in the way
+const TINT = H.tint || [1, 1, 1];             // what the specimen does to light that passes through it
+document.title = H.title || "Relightable seedling splat";
+if (H.scan_label) $("scanlabel").textContent = H.scan_label;
+$("credit").textContent = H.credit || "";
+for (const [k, v] of Object.entries(H.lamp || {})) $(k).value = v;
+document.querySelectorAll("#pick a").forEach(a => a.classList.toggle("on", a.search === "?scan=" + file.slice(0, -4)));
 const toLin = Float32Array.from({ length: 256 }, (_, i) => { const x = i / 255; return x <= .04045 ? x / 12.92 : ((x + .055) / 1.055) ** 2.4; });
 const toS = x => x <= .0031308 ? 12.92 * x : 1.055 * x ** (1 / 2.4) - .055;
 const sLut = Uint8Array.from({ length: 4097 }, (_, i) => Math.min(255, toS(i / 4096) * 255 + .5));
 const enc = x => sLut[x <= 0 ? 0 : x >= 1 ? 4096 : (x * 4096 + .5) | 0];
 
 // ---- view: X_cam = Rz(tilt) Rx(elev) Ry(spin) X + (0, 0, dist), image y down, as in turntable.py
-const view = { spin: 80, elev: 8, zoom: .85, px: 0, py: 0 };
+const view = { spin: 80, elev: 8, zoom: .85, px: 0, py: 0, ...H.view };
 const rad = Math.PI / 180;
 const mul = (a, b) => [0, 1, 2].flatMap(i => [0, 1, 2].map(j => a[3 * i] * b[j] + a[3 * i + 1] * b[3 + j] + a[3 * i + 2] * b[6 + j]));
 const Rx = a => [1, 0, 0, 0, Math.cos(a), -Math.sin(a), 0, Math.sin(a), Math.cos(a)];
@@ -71,6 +89,7 @@ const centre = () => { const R = camera(), t = H.dist; return [-R[6] * t, -R[7] 
 const mode = () => document.querySelector("input[name=mode]:checked").value;
 function lightTable() {
   const L = new Float32Array(3 * m);
+  if (mode() === "scan" && H.object_light) return Float32Array.from(H.object_light);     // the light stood still with the specimen
   if (mode() === "scan") {                       // fixed to the rig: turns against the specimen
     const W = mul(Rz(H.tilt), mul(Rx(H.elev), Ry(view.spin * rad)));
     for (let j = 0; j < m; j++) {
@@ -99,7 +118,7 @@ function lightTable() {
     sum += w[j];
   }
   for (let j = 0; j < m; j++) for (let q = 0; q < 3; q++)
-    L[3 * j + q] = w[j] / sum * m / 4 * +$("power").value * col[q] + +$("fill").value;
+    L[3 * j + q] = w[j] / sum * m / 4 * +$("power").value * col[q] + +$("fill").value * (H.fill ? H.fill[q] : 1);
   return L;
 }
 let attachedSpin = view.spin;
@@ -108,34 +127,42 @@ const colour = new Uint8Array(4 * n);
 for (let i = 0; i < n; i++) colour[4 * i + 3] = A.opacity[i];
 function shade() {
   if (mode() === "unlit") {
-    for (let i = 0; i < n; i++) for (let q = 0; q < 3; q++) colour[4 * i + q] = A.albedo[3 * i + q];
+    const C = centre();
+    for (let i = 0; i < n; i++) {
+      const P = BACK && A.normal[3 * i] * (C[0] - A.pos[3 * i]) + A.normal[3 * i + 1] * (C[1] - A.pos[3 * i + 1]) + A.normal[3 * i + 2] * (C[2] - A.pos[3 * i + 2]) < 0 ? BACK : A.albedo;
+      for (let q = 0; q < 3; q++) colour[4 * i + q] = P[3 * i + q];
+    }
     return;
   }
-  const L = lightTable(), C = centre(), g = H.gloss, m4 = 4 / m, sk = (g + 8) / 8 * m4;
+  const L = lightTable(), C = centre(), g = H.gloss, m4 = 4 / m, sk = (g + 8) / 8 * m4, sh = +$("shadows").value, lift = 255 * (1 - sh), mean = [0, 1, 2].map(q => { let s = 0; for (let j = 0; j < m; j++) s += L[3 * j + q]; return s / m * BOUNCE; });
   for (let i = 0; i < n; i++) {
     let nx = A.normal[3 * i], ny = A.normal[3 * i + 1], nz = A.normal[3 * i + 2];
     let vx = C[0] - A.pos[3 * i], vy = C[1] - A.pos[3 * i + 1], vz = C[2] - A.pos[3 * i + 2];
     const l = 1 / Math.hypot(vx, vy, vz); vx *= l; vy *= l; vz *= l;
     let nv = nx * vx + ny * vy + nz * vz;
-    if (nv < -.25) { nx = -nx; ny = -ny; nz = -nz; nv = -nv; }
-    const t = A.trans[i] / 255;
-    let dr = 0, dg = 0, db = 0, sr = 0, sg = 0, sb = 0;
+    const P = BACK && nv < 0 ? BACK : A.albedo;
+    if (nv < (BACK ? 0 : -.25)) { nx = -nx; ny = -ny; nz = -nz; nv = -nv; }
+    const t = A.trans[i] / 255, keep = BACK ? 1 - .4 * t : 1;
+    let hid = 0, dr = 0, dg = 0, db = 0, sr = 0, sg = 0, sb = 0;
     for (let j = 0, o = i * m; j < m; j++) {
-      const vis = A.vis[o + j];
-      if (!vis) continue;
+      const vis = A.vis[o + j] * sh + lift;
       const x = dirs[3 * j], y = dirs[3 * j + 1], z = dirs[3 * j + 2];
       const nl = nx * x + ny * y + nz * z, r = L[3 * j], gg = L[3 * j + 1], b = L[3 * j + 2];
       if (nl > 0) {
-        const f = nl * vis;
+        hid += nl * (255 - vis);
+        if (!vis) continue;
+        const f = nl * vis * keep;
         dr += f * r; dg += f * gg; db += f * b;
         const nh = (nl + nv) / Math.sqrt(Math.max(2 + 2 * (vx * x + vy * y + vz * z), 1e-3));
         if (nh > .8) { const e = f * Math.exp(g * (Math.min(nh, 1) - 1)); sr += e * r; sg += e * gg; sb += e * b; }
-      } else { const f = -nl * vis * t; dr += f * r; dg += f * gg; db += f * b; }
+      } else { const f = -nl * vis * t; dr += f * r * TINT[0]; dg += f * gg * TINT[1]; db += f * b * TINT[2]; }
     }
     const k = m4 / 255, s = A.spec[i] / 255 * sk / 255;
-    colour[4 * i] = enc(toLin[A.albedo[3 * i]] * dr * k + s * sr);
-    colour[4 * i + 1] = enc(toLin[A.albedo[3 * i + 1]] * dg * k + s * sg);
-    colour[4 * i + 2] = enc(toLin[A.albedo[3 * i + 2]] * db * k + s * sb);
+    const a = toLin[P[3 * i]], c = toLin[P[3 * i + 1]], e = toLin[P[3 * i + 2]];
+    let R = a * (dr + a * mean[0] * hid) * k + s * sr, G = c * (dg + c * mean[1] * hid) * k + s * sg, B = e * (db + e * mean[2] * hid) * k + s * sb;
+    const top = Math.max(R, G, B);
+    if (H.film && top > .6) { const f = (1 - .4 * Math.exp((.6 - top) / .4)) / top; R *= f; G *= f; B *= f; }     // bright yellow stays yellow
+    colour[4 * i] = enc(R); colour[4 * i + 1] = enc(G); colour[4 * i + 2] = enc(B);
   }
 }
 
@@ -237,13 +264,13 @@ canvas.addEventListener("pointermove", e => {
     view.zoom = Math.min(8, Math.max(.4, view.zoom * Math.hypot(e.clientX - o[0], e.clientY - o[1]) / Math.max(1, Math.hypot(p[0] - o[0], p[1] - o[1]))));
   } else if (e.shiftKey) {
     $("az").value = wrap(+$("az").value + dx * .5); $("el").value = +$("el").value - dy * .5;
-  } else { view.spin -= dx * .4; view.elev = Math.min(85, Math.max(-60, view.elev + dy * .3)); }
+  } else { view.spin -= dx * .4; view.elev = Math.min(H.max_elev ?? 85, Math.max(H.min_elev ?? -60, view.elev + dy * .3)); }
   pts.set(e.pointerId, [e.clientX, e.clientY]);
   redraw();
 });
 canvas.addEventListener("wheel", e => { e.preventDefault(); view.zoom = Math.min(8, Math.max(.4, view.zoom * Math.exp(-e.deltaY * .001))); redraw(); }, { passive: false });
 $("attach").addEventListener("change", () => { attachedSpin = view.spin; });
-$("ui").addEventListener("input", () => { $("lamp").hidden = mode() !== "lamp"; redraw(); });
+$("ui").addEventListener("input", () => { $("lamp").hidden = mode() !== "lamp"; $("shade").hidden = mode() === "unlit"; redraw(); });
 addEventListener("resize", redraw);
 $("msg").remove();
 draw();

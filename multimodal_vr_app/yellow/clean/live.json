@@ -1,0 +1,94 @@
+{
+ "arrays": {
+  "points": {
+   "at": 0,
+   "type": "float32",
+   "shape": [
+    26073,
+    3
+   ]
+  },
+  "points_normal": {
+   "at": 312876,
+   "type": "int8",
+   "shape": [
+    26073,
+    4
+   ]
+  },
+  "points_colour": {
+   "at": 417168,
+   "type": "uint8",
+   "shape": [
+    26073,
+    2,
+    4
+   ]
+  },
+  "lines": {
+   "at": 625752,
+   "type": "float32",
+   "shape": [
+    67532,
+    6
+   ]
+  },
+  "lines_colour": {
+   "at": 2246520,
+   "type": "uint8",
+   "shape": [
+    67532,
+    4
+   ]
+  },
+  "position": {
+   "at": 2516648,
+   "type": "float32",
+   "shape": [
+    154843,
+    3
+   ]
+  },
+  "uv": {
+   "at": 4374764,
+   "type": "uint16",
+   "shape": [
+    154843,
+    4
+   ]
+  },
+  "triangles": {
+   "at": 5613508,
+   "type": "uint32",
+   "shape": [
+    287606,
+    3
+   ]
+  },
+  "light": {
+   "at": 9064780,
+   "type": "uint8",
+   "shape": [
+    2,
+    1,
+    154843,
+    3
+   ]
+  }
+ },
+ "light_top": 1.0,
+ "angles": 1,
+ "rig": {
+  "elev_deg": 0,
+  "tilt_deg": 0,
+  "axis_x": 0,
+  "fov_deg": 43.66408965971421
+ },
+ "flower_indices": 862818,
+ "ground_z": 0.22624584948123797,
+ "gain": [
+  1.75,
+  1.9,
+  1.75
+ ]
+}
