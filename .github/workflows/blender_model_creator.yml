@@ -1,0 +1,68 @@
+# Runs blender_model_creator/ from a fresh checkout on Windows and Linux, the way a user would: the script installs pyenv, Python and
+# Blender, then builds the white flower example in draft quality. It uses the saved parts list, so it needs no API key.
+name: blender_model_creator
+on:
+  push:
+    paths:
+      - blender_model_creator/*.py
+      - blender_model_creator/*.sh
+      - blender_model_creator/*.bat
+      - blender_model_creator/requirements.txt
+      - blender_model_creator/lib/**
+      - blender_model_creator/tests/**
+      - .github/workflows/blender_model_creator.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: blender_model_creator-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: cmd
+        working-directory: blender_model_creator
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: blender_model_creator
+      - name: First run (sets up Python and Blender)
+        run: reconstruct.bat examples\white_flower\360image_composite.jpg "%RUNNER_TEMP%\out put\white.blend" --parts examples\white_flower\parts.json --quality draft --ply
+      - name: Second run without a key (setup is skipped)
+        run: reconstruct.bat examples\white_flower\360image_composite.jpg "%RUNNER_TEMP%\out put\plain.blend" --no_claude --quality draft
+      - name: Viewer
+        shell: bash
+        run: |
+          ./view.bat "$RUNNER_TEMP/out put/white.blend" --no_browser --port 8123 & 
+          for i in $(seq 60); do curl -sf -o /tmp/m.ply http://127.0.0.1:8123/model.ply && break; sleep 2; done
+          head -c 3 /tmp/m.ply | grep ply && ls -l /tmp/m.ply
+          kill %1 || true
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: ${{ runner.temp }}/out put/*.*
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: blender_model_creator
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: blender_model_creator
+      - name: The system packages that setup_env.sh asks for
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq build-essential curl libssl-dev zlib1g-dev libbz2-dev liblzma-dev libffi-dev libsqlite3-dev libx11-6 libxrender1 libxxf86vm1 libxfixes3 libxi6 libxkbcommon0 libsm6 libice6 libgl1 libegl1 libgomp1
+      - name: First run (sets up Python and Blender)
+        run: ./reconstruct.sh examples/white_flower/360image_composite.jpg "$RUNNER_TEMP/out put/white.blend" --parts examples/white_flower/parts.json --quality draft --ply
+      - name: Second run without a key (setup is skipped)
+        run: ./reconstruct.sh examples/white_flower/360image_composite.jpg "$RUNNER_TEMP/out put/plain.blend" --no_claude --quality draft
+      - name: Conversation with Claude, against a stand-in server
+        run: .venv/bin/python -m unittest discover tests
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux
+          path: ${{ runner.temp }}/out put/*.*
