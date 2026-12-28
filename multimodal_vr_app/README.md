@@ -88,6 +88,8 @@ Pictures start with eyes swapped and head tracking reversed, like the other view
 round: the left eye then gets the view from further left, and the pictures turn the way the live flower does. The live flower has no such
 settings, because each eye simply looks at an object in the room. The caption shows the frame rate.
 
+On a phone, the arrow at the top hides and shows the buttons.
+
 On a computer: drag, arrow keys, wheel to zoom, 1 to 8 for the layer, L for live or pictures, T for transparent, G for the lamp of the clean splat.
 The live flower can be tilted without limit there, right over the top and from below. In VR it stops at 15° below and 90° above.
 

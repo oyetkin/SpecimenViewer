@@ -54,7 +54,9 @@ def main(build):
     plate = Image.open(os.path.join(build, "plate.png"))
     m = (plate.width - g.W) // 2
     corner = g.points(np.array([-m, g.W + m, -m, g.W + m]) - 0.5, np.array([-m, -m, g.H + m, g.H + m]) - 0.5, np.zeros(4))
-    plate.save(os.path.join(OUT, "field_sheet.webp"), quality=88, method=6, exact=True)
+    # what the photos saw goes below the picture, not into an alpha channel: Safari on the iPhone turns colours black where alpha is 0
+    q = np.asarray(plate)
+    Image.fromarray(np.vstack([q[..., :3], q[..., 3:].repeat(3, 2)])).save(os.path.join(OUT, "field_sheet.webp"), quality=88, method=6)
     lamps = np.asarray(Image.open(os.path.join(build, "lamps.png"))).reshape(len(g.names), 32, 24, 3)
     Image.fromarray(lamps[pick.ravel()].reshape(-1, 24, 3)).save(os.path.join(OUT, "field_lamps.png"), optimize=True)
     blob = to_app(X).astype("<f4").tobytes() + tri.astype("<u4").tobytes() + np.uint8(core * 255).tobytes()

@@ -24,6 +24,9 @@
   #nav a { color: #ddd; text-decoration: none; background: rgba(60,60,60,.55); border: 1px solid #666; border-radius: 6px; padding: 6px 10px; font-size: 13px; }
   #hud { position: fixed; left: 10px; bottom: 10px; font: 12px ui-monospace, Menlo, Consolas, monospace; color: #bbb; background: rgba(0,0,0,.45); padding: 4px 8px; border-radius: 4px; pointer-events: none; max-width: 70%; }
   #vr { position: fixed; right: 10px; bottom: 10px; display: none; font: 600 16px system-ui, sans-serif; color: #fff; background: #2a6df4; border: 0; border-radius: 8px; padding: 12px 20px; }
+  #fold { display: none; position: fixed; top: 10px; left: 46%; transform: translateX(-50%); width: 36px; height: 36px; padding: 0; border-radius: 18px; text-align: center; font-size: 16px; line-height: 34px; }
+  @media (pointer: coarse), (max-width: 700px) { #fold { display: block; } }
+  .folded #side, .folded #nav, .folded #hud { display: none; }
   #msg { position: fixed; left: 50%; top: 50%; transform: translate(-50%,-50%); max-width: 80%; text-align: center; color: #ccc; }
 </style>
 </head>
@@ -31,6 +34,7 @@
 <canvas id="view"></canvas>
 <div id="side"><div id="modes"><button id="live">Live 3D</button><button id="pics">Pictures</button></div><label id="see" title="Shows what lies behind the surfaces. Live 3D only." hidden><input type="checkbox" id="through"> Transparent</label><button id="light" title="Lamps for the clean splat (G)" hidden></button></div>
 <nav id="nav"><a data-flower="purple" href="?flower=purple">Purple flower</a><a data-flower="yellow" href="?flower=yellow">Yellow flower</a><a href="../index.html">Four layers</a><a href="../360_scan_purple_flower.html">Purple flower scan</a></nav>
+<button id="fold" aria-label="Hide the buttons" aria-expanded="true">▲</button>
 <div id="hud"></div>
 <div id="msg">Loading…</div>
 <button id="vr">Enter VR</button>

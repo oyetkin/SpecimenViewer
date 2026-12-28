@@ -437,6 +437,8 @@ async function start() {
   gpu = new Gpu(canvas);
   NAMES.forEach((n, i) => { const b = document.createElement("button"); b.className = "layer"; b.textContent = `${i + 1}  ${n}`; b.onclick = () => show(i); $("side").insertBefore(b, $("see")); });
   $("through").onchange = e => seeThrough(e.target.checked);
+  const fold = on => { document.body.classList.toggle("folded", on); $("fold").textContent = on ? "▼" : "▲"; $("fold").setAttribute("aria-expanded", !on); $("fold").setAttribute("aria-label", on ? "Show the buttons" : "Hide the buttons"); };
+  $("fold").onclick = () => fold(!document.body.classList.contains("folded"));
   $("light").onclick = () => nextLight();
   $("live").onclick = () => show(wanted().layer, true);
   $("pics").onclick = () => show(wanted().layer, false);
