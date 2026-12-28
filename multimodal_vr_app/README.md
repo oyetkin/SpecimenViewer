@@ -35,8 +35,20 @@ Layers 1 and 5 come from photographs alone. Layers 2 to 4 come from the fitted m
 | 2 Blender render | The same 17 × 17 places | The [Blender model](../yellow_flower/), light and shadow included |
 | 3 Wireframe, 4 Point cloud | None: *Pictures* is grey | Yes |
 | 5 [Light field](../light_field/#planar-scan-the-yellow-flower) | None: *Pictures* is grey | The photographs of layer 1, looked up through the height of the flower |
+| 6 [Clean model](../relighting/yellow_flower/) | None | The Blender model with the sun and its shadows taken out of the paint, in soft light |
+| 7 [Clean splat](../relighting/yellow_flower/) | None | A Gaussian splat with the same paint, 59,000 splats, **lit in the app** |
+| 8 [Clean light field](../relighting/yellow_flower/) | The 288 photographs, repainted without sun and shadows | The same, looked up through the height of the flower |
 
 The original scan was performed by Bünyamin Emre Efe.
+
+![Layers 5 to 8](images/clean.jpg)
+
+*Top left and middle: light field and Blender render as before. The other four: the clean layers. Model and splat are generated from the Blender scene, not photographed.*
+
+The clean model is shown about 1.8 times brighter than it was baked, a little more in green, so that its yellow matches the paint.
+
+**The lamp of layer 7** stands in the room while the flower turns under it. *Soft light*, *Lamp left*, *Lamp right*, *Lamp behind* and *No light* follow each other with the button under the layer names, or G on a keyboard.
+A worker works out the light and shadow of every splat each time the flower has turned by about a degree, so the shadows can come a moment late. Layers 6 to 8 load after everything else (about 10 MB, and 20 MB for the pictures of layer 8).
 
 This flower did not turn, the camera moved over it, so two things work differently:
 
@@ -76,7 +88,7 @@ Pictures start with eyes swapped and head tracking reversed, like the other view
 round: the left eye then gets the view from further left, and the pictures turn the way the live flower does. The live flower has no such
 settings, because each eye simply looks at an object in the room. The caption shows the frame rate.
 
-On a computer: drag, arrow keys, wheel to zoom, 1 to 5 for the layer, L for live or pictures, T for transparent.
+On a computer: drag, arrow keys, wheel to zoom, 1 to 8 for the layer, L for live or pictures, T for transparent, G for the lamp of the clean splat.
 The live flower can be tilted without limit there, right over the top and from below. In VR it stops at 15° below and 90° above.
 
 **Transparent** (off at the start) is for the live wireframe and point cloud: what a surface would hide shows through, fainter.
@@ -149,7 +161,7 @@ edge of the photographs in VR.
 ## What was tested
 
 In desktop Chromium with software graphics: every layer in each of its forms, ASTC and BC7. In an emulated headset ([IWER](https://github.com/meta-quest/immersive-web-emulation-runtime)):
-layer buttons, panel, thumbstick, grabbing, head tracking, and gliding down to the scan's height. **Not tested on a real Quest 2**, so
+layer buttons, panel, thumbstick, grabbing, head tracking, and gliding down to the scan's height; the three clean layers of the yellow flower in both eyes, and the lamp button by script. **Not tested on a real Quest 2**, so
 the frame rate (the yellow model has 288,000 triangles) and whether its browser grants 1.4 GB are open questions. `?mb=800` at the end of the address sets a smaller budget, `?scale=1.3` a sharper picture in the headset.
 
 ## Files
@@ -157,11 +169,12 @@ the frame rate (the yellow model has 288,000 triangles) and whether its browser 
 | File | |
 |---|---|
 | `index.html`, `app.js`, `vr.js`, `gpu.js` | Page, state and loading, VR, drawing. Plain WebGL 2 and WebXR, no framework |
-| `pictures.js`, `splats.js` | Workers: unpacking pictures, sorting splats |
+| `pictures.js`, `splats.js`, `lit.js` | Workers: unpacking pictures, sorting splats, lighting the clean splat |
 | `data/`, `yellow/` | KTX2 rings, live flower, paint, palettes; the same for the yellow flower |
 | `tools/pack_textures.py`, `tools/bake_model.py` | Make `data/` |
 | `tools/bake_yellow.py` | Makes `yellow/`; the commands are at its top |
 | `tools/bake_lightfield.py` | Makes `yellow/field*`, the light field |
+| `tools/bake_clean.py` | Makes the pictures in `yellow/clean/`; its clean splat is `../experiments/gaussian_splatting/yellow_flower_relight.bin` |
 | `lib/` | Basis Universal transcoder, unchanged, Apache 2.0 |
 
 ```bash

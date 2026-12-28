@@ -7,7 +7,7 @@ Two scans, two shapes of light field, one idea: every pixel comes from a real ph
 | The camera | stood still, the flower turned | travelled over the flower in a 17 × 17 grid |
 | Photographs | 256, all the way round | 288, through a window of about 2½ degrees |
 | Shape from | silhouettes and carving | parallax (plane sweep) |
-| Open it | [viewer](https://oyetkin.github.io/SpecimenViewer/experiments/light_field/purple_flower.html) | [viewer](https://oyetkin.github.io/SpecimenViewer/experiments/light_field/yellow_flower.html) · [in the VR app](https://oyetkin.github.io/SpecimenViewer/multimodal_vr_app/?flower=yellow#l=4) |
+| Open it | [viewer](https://oyetkin.github.io/SpecimenViewer/experiments/light_field/purple_flower.html) | [viewer](https://oyetkin.github.io/SpecimenViewer/experiments/light_field/yellow_flower.html) · [in the VR app](https://oyetkin.github.io/SpecimenViewer/multimodal_vr_app/?flower=yellow#l=4) · [without the sun's shadows](https://oyetkin.github.io/SpecimenViewer/experiments/light_field/yellow_flower_clean.html) |
 | Read on | [Turntable scans](#turntable-scans) | [Planar scan](#planar-scan-the-yellow-flower) |
 
 # Planar scan: the yellow flower
@@ -78,6 +78,22 @@ Now all photographs are evened out against each other before they are merged.
 **A violet glow around the petals.** The first brightness maps took in yellow from the petals next door and "corrected" the paper to violet. They now look at the sheet only.
 
 **Still wrong:** a faint glow at the tips of the shadow in views from the right; petals end in thin air, since nothing under them was measured; where one petal lies over another, the step between them is stretched, not cut.
+
+## The clean version
+
+**[Open it](https://oyetkin.github.io/SpecimenViewer/experiments/light_field/yellow_flower_clean.html)**, or layer 8 in the VR app. The sun and its shadows are taken off the petals, the disc and the paper, and the same soft light from above is put on all of them.
+Method, failures and limits: [`relighting/yellow_flower/`](../relighting/yellow_flower/).
+
+![The clean light field from three sides](images/yellow/clean.jpg)
+
+*Middle, and 20 degrees to either side.*
+
+Heights and camera places are still those of the original photographs. Only the colours changed, so **its pictures are repainted photographs, not photographs**: each petal keeps its outline in every one of the 288, and gets the clean paint of all of them together.
+Seen from far off to the side, faint outlines of petals can show on the paper.
+
+```
+python lf_build_planar.py ../examples/raster_scan_yellow_flower --clean ../relighting/yellow_flower/work/clean_photos ...    # the rest as below
+```
 
 ## Build it
 

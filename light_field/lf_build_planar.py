@@ -57,6 +57,8 @@ def main():
     ap.add_argument("--top", type=float, default=0.24, help="highest plane of the sweep, as a fraction of the camera's height")
     ap.add_argument("--plane_step", type=float, default=0.005)
     ap.add_argument("--sun", default=None, help="direction in which the sunlight travels, x,y,z in the middle camera's frame: puts the specimen's shadow on the part of the sheet it hides")
+    ap.add_argument("--clean", default=None, help="folder with versions of the photos whose light was taken out (same names, .png), and the sheet to go with them "
+                    "as ../clean_sheet.png; depth still comes from the real photos. See relighting/yellow_flower/clean_photos.py")
     ap.add_argument("--quality", type=int, default=82, help="WebP quality of the embedded photos")
     a = ap.parse_args()
     os.makedirs(os.path.join(a.out, "debug"), exist_ok=True)
@@ -76,6 +78,13 @@ def main():
     sun = None if a.sun is None else [float(v) for v in a.sun.split(",")]
     plate, seen, lamps = P.sheet_plate(g, h, mask, sun, margin)
     lamps = np.uint8(np.clip(lamps / 4 + 0.5, 0, 1) * 255 + 0.5)                 # log2 of the ratio, -2..2; one under the other
+    if a.clean:                                                 # evenly lit already: nothing to even out
+        lamps[:] = 128
+        for i, n in enumerate(g.names):
+            g.photos[i] = np.asarray(Image.open(os.path.join(a.clean, n + ".png")).convert("RGB"))
+        im = Image.open(os.path.join(a.clean, "../clean_sheet.png"))
+        m = (im.width - g.W) // 2 - margin
+        plate, seen = np.asarray(im.crop((m, m, im.width - m, im.height - m)).convert("RGB")), np.ones_like(seen)
     strip = Image.fromarray(lamps.reshape(-1, *lamps.shape[2:]))
     plate = Image.fromarray(np.dstack([plate, np.uint8(seen * 255 + 0.5)]), "RGBA")
     plate.save(os.path.join(a.out, "plate.png"))

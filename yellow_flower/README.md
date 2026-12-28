@@ -8,6 +8,8 @@ The original flower scan was performed by **Bünyamin Emre Efe**.
 **[Open it in the viewer, with VR](https://oyetkin.github.io/SpecimenViewer/multimodal_vr_app/?flower=yellow)**: the real photos, renders from the same places, and the model as a live 3D object.
 Scene file: [`yellow_flower.blend`](yellow_flower.blend) (textures packed, millimetres).
 
+A second version without the shadows of the photographs in its paint is in [`relighting/yellow_flower/`](../relighting/yellow_flower/), next to a Gaussian splat and a light field made with the same paint.
+
 ![Photograph and render](images/photo_vs_render.jpg)
 
 *Left: photograph. Right: the Blender scene through the same camera.*
@@ -75,7 +77,7 @@ The outer columns are off mainly up and down, although the camera moved sideways
 
 **What is still wrong**
 
-- Some petals carry shade in slightly the wrong place, most visibly the bottom ones.
+- Some petals carry shade in slightly the wrong place, most visibly the bottom ones. ([The clean version](../relighting/yellow_flower/) has no such shade.)
 - One petal's shadow ends in a point. The real one is round.
 - Seen from the side, how the petals curve is partly a guess.
 
