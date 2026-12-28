@@ -11,3 +11,4 @@ exclude:
   - examples/360_scan_led
   - examples/2018_heart
   - polyjet_print/files
+  - blender_model_creator/examples

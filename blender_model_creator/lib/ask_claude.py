@@ -148,6 +148,10 @@ class OverBudget(Exception):
     pass
 
 
+class NoAnswer(Exception):
+    """Claude could not be reached, or gave nothing usable. The text says why."""
+
+
 class Conversation:
     """One conversation with Claude that can never cost more than max_usd."""
 
@@ -162,6 +166,16 @@ class Conversation:
         self.messages = []
 
     def ask(self, content, schema, name):
+        try:
+            return self._ask(content, schema, name)
+        except self.api.AuthenticationError:
+            raise NoAnswer("the API did not accept the key. Check CLAUDE_API_KEY at the top of blender_model_creator.py") from None
+        except self.api.APIStatusError as e:                # also: no credit left, limit reached, model not available
+            raise NoAnswer(f"the API answered with an error: {e.message}") from None
+        except self.api.APIConnectionError as e:
+            raise NoAnswer(f"no connection to the Claude API ({e.__cause__ or e})") from None
+
+    def _ask(self, content, schema, name):
         self.messages.append({"role": "user", "content": content})
         fmt = {"type": "json_schema", "schema": schema}
         # cached input costs up to 1.25 times the normal price the first time
@@ -185,12 +199,12 @@ class Conversation:
             if r.stop_reason == "end_turn":
                 self.messages.append({"role": "assistant", "content": r.content})
                 answer = json.loads([b.text for b in r.content if b.type == "text"][-1])
-                with open(os.path.join(self.log_dir, f"claude_{name}.json"), "w") as f:
+                with open(os.path.join(self.log_dir, f"claude_{name}.json"), "w", encoding="utf-8") as f:
                     json.dump(answer, f, indent=1)
                 return answer
             print(f"  no usable answer ({r.stop_reason})" + ("; asking once more" if attempt == 0 else ""))
         self.messages.pop()
-        raise RuntimeError(f"Claude gave no usable answer: {r.stop_reason}")
+        raise NoAnswer(f"Claude gave no usable answer ({r.stop_reason})")
 
     def find_parts(self, pictures, prompt):
         content = []

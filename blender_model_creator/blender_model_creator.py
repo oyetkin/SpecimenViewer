@@ -106,7 +106,10 @@ def main():
     elif key and not a.no_claude:
         step("Asking Claude what the parts are and where they sit")
         talk = ask_claude.Conversation(key, CLAUDE_MODEL, a.max_usd, work)
-        spec = talk.find_parts(pictures, prompt)
+        try:
+            spec = talk.find_parts(pictures, prompt)
+        except (ask_claude.NoAnswer, ask_claude.OverBudget) as e:
+            raise SystemExit(f"\nStopped: {e}.\nAdd --no_claude to build one textured mesh without Claude.")
     fit_file = os.path.join(work, "fit.npz")
     for f in ("fit.npz", "hull.npz", "textures.npz"):           # left over from an earlier run
         if os.path.exists(os.path.join(work, f)):
@@ -167,7 +170,7 @@ def place_and_review(a, spec, talk, pictures, px, rig, frames, sil, lit, plate, 
         step(f"Claude compares the model with the photographs (round {i + 1} of at most {a.reviews})")
         try:
             r = talk.review(shots, ask_claude.REVIEW_PROMPT.format(report="triangulation: " + "; ".join(report), n=len(vf)), i + 1)
-        except ask_claude.OverBudget as e:
+        except (ask_claude.NoAnswer, ask_claude.OverBudget) as e:
             print(f"  going on without another review: {e}")
             break
         print("  Claude: " + r["comments"])
