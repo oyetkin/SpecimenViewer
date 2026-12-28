@@ -12,3 +12,4 @@ exclude:
   - examples/2018_heart
   - examples/raster_scan_yellow_flower
   - polyjet_print/files
+  - blender_model_creator/examples

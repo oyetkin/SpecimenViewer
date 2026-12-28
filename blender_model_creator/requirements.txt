@@ -1,0 +1,10 @@
+# Python 3.13 (Blender's own package, bpy, needs exactly that)
+bpy==5.3.1
+torch==2.16.0
+numpy==2.5.5
+scipy==1.18.1
+numba==0.68.1
+opencv-python-headless==5.1.0.95
+scikit-image==0.26.0
+pillow==13.0.0
+anthropic==2.25.0

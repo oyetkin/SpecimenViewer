@@ -86,6 +86,13 @@ It also has a [yellow flower](https://oyetkin.github.io/SpecimenViewer/multimoda
 The yellow flower was not on a turntable: a stepper rig took 288 photographs from straight above, through a window of about 2½ degrees.
 [`yellow_flower/`](yellow_flower/) turns them into a Blender scene, using the parallax and the shadows. The underside is made up.
 
+## From a scan to a Blender model with one command
+
+[![Photographs above, the Blender model below](blender_model_creator/images/white_flower.jpg)](blender_model_creator/)
+
+[`blender_model_creator/`](blender_model_creator/) is a folder that works on its own, on Linux and Windows: `./reconstruct.sh 360image_composite.png output.blend`.
+Claude names and marks the parts of the specimen, and the script fits a surface to each one and builds the Blender scene.
+
 ## Acknowledgements
 
 The original concept comes from a student project at Izmir Science High School (İzmir Fen Lisesi) in 2018:
