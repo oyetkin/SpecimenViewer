@@ -3,11 +3,15 @@
 | Specimen | How its light was told from its colour | Result |
 |---|---|---|
 | **Seedling** (this page) | It turned under a fixed lamp, so the light moved over it | Relightable splat |
-| **[Yellow flower](yellow_flower/)** | It stood still in the sun, but its 15 petals point in 15 directions; shadows are cut out petal by petal | One clean paint for a relightable splat, a Blender model and a light field |
+| **[Yellow flower](yellow_flower/)** | It stood still in the sun, but its 15 petals point in 15 directions; shadows are cut out petal by petal, and the sunlight is read backwards for the relief | Model, splat and light field under a sun that moves, with the shadows it casts |
 
-![Yellow flower: photograph, light removed, lit again, soft lamp](yellow_flower/images/before_after.jpg)
+**Live:** [yellow flower under a movable sun](https://oyetkin.github.io/SpecimenViewer/experiments/gaussian_splatting/relight_sun.html) · [the same in the VR app](https://oyetkin.github.io/SpecimenViewer/multimodal_vr_app/?flower=yellow#l=8) · [seedling with a movable lamp](https://oyetkin.github.io/SpecimenViewer/experiments/gaussian_splatting/relight.html)
 
-*The yellow flower. Original scan by Bünyamin Emre Efe. Everything below is about the seedling.*
+![Photograph, model with a computed sun, the same without cast shadows](yellow_flower/images/sun_match.jpg)
+
+![Four suns](yellow_flower/images/moving_sun.jpg)
+
+*The yellow flower: photograph beside the model under the same sun, computed; then the sun moved. Receptacle, stem and sides are made up. Original scan by Bünyamin Emre Efe. Everything below is about the seedling.*
 
 # The seedling: Gaussian splat with the light taken out
 

@@ -9,6 +9,7 @@ The original flower scan was performed by **Bünyamin Emre Efe**.
 Scene file: [`yellow_flower.blend`](yellow_flower.blend) (textures packed, millimetres).
 
 A second version without the shadows of the photographs in its paint is in [`relighting/yellow_flower/`](../relighting/yellow_flower/), next to a Gaussian splat and a light field made with the same paint.
+The newest one, with fine relief, an organic receptacle and a sun that can be moved, is [`yellow_flower_sunlit.blend`](../relighting/yellow_flower/yellow_flower_sunlit.blend).
 
 ![Photograph and render](images/photo_vs_render.jpg)
 

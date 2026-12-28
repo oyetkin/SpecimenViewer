@@ -85,6 +85,7 @@ Now all photographs are evened out against each other before they are merged.
 
 **[Open it](https://oyetkin.github.io/SpecimenViewer/experiments/light_field/yellow_flower_clean.html)**, or layer 8 in the VR app. The sun and its shadows are taken off the petals, the disc and the paper, and the same soft light from above is put on all of them.
 Method, failures and limits: [`relighting/yellow_flower/`](../relighting/yellow_flower/).
+Layer 11 of the [VR app](https://oyetkin.github.io/SpecimenViewer/multimodal_vr_app/?flower=yellow#l=10) puts these photographs under a sun that can be moved.
 
 ![The clean light field from three sides](images/yellow/clean.jpg)
 

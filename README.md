@@ -2,7 +2,7 @@
 
 `pack360.py` packs turntable / multi-layer specimen scans into a single self-contained HTML viewer (drag to rotate, switch layers, WebXR stereo mode for VR headsets).
 
-**Live demos:** [four layers: real scan, Blender render, wireframe, point cloud](https://oyetkin.github.io/SpecimenViewer/) · [the same with live 3D, for VR](https://oyetkin.github.io/SpecimenViewer/multimodal_vr_app/) · [yellow flower, live 3D](https://oyetkin.github.io/SpecimenViewer/multimodal_vr_app/?flower=yellow) · [seedling](https://oyetkin.github.io/SpecimenViewer/360_scan_seedling.html) · [purple flower](https://oyetkin.github.io/SpecimenViewer/360_scan_purple_flower.html) · [white flower](https://oyetkin.github.io/SpecimenViewer/360_scan_white_flower.html) · [flower bud](https://oyetkin.github.io/SpecimenViewer/360_scan_flower_bud.html) · [LED](https://oyetkin.github.io/SpecimenViewer/360_scan_led.html)
+**Live demos:** [four layers: real scan, Blender render, wireframe, point cloud](https://oyetkin.github.io/SpecimenViewer/) · [the same with live 3D, for VR](https://oyetkin.github.io/SpecimenViewer/multimodal_vr_app/) · [yellow flower, live 3D](https://oyetkin.github.io/SpecimenViewer/multimodal_vr_app/?flower=yellow) · [yellow flower under a movable sun](https://oyetkin.github.io/SpecimenViewer/experiments/gaussian_splatting/relight_sun.html) · [seedling](https://oyetkin.github.io/SpecimenViewer/360_scan_seedling.html) · [purple flower](https://oyetkin.github.io/SpecimenViewer/360_scan_purple_flower.html) · [white flower](https://oyetkin.github.io/SpecimenViewer/360_scan_white_flower.html) · [flower bud](https://oyetkin.github.io/SpecimenViewer/360_scan_flower_bud.html) · [LED](https://oyetkin.github.io/SpecimenViewer/360_scan_led.html)
 
 ## Requirements
 
@@ -87,6 +87,10 @@ The yellow flower was not on a turntable: a stepper rig took 288 photographs fro
 [`yellow_flower/`](yellow_flower/) turns them into a Blender scene, using the parallax and the shadows. The underside is made up.
 
 The same photographs also make a [light field](light_field/#planar-scan-the-yellow-flower): move the viewpoint and [change the focus afterwards](https://oyetkin.github.io/SpecimenViewer/experiments/light_field/yellow_flower.html).
+
+In [`relighting/yellow_flower/`](relighting/yellow_flower/) the sunlight is taken off the flower and put back as a [sun that can be moved](https://oyetkin.github.io/SpecimenViewer/experiments/gaussian_splatting/relight_sun.html), with the shadows it casts.
+
+[![The flower under four suns](relighting/yellow_flower/images/moving_sun.jpg)](relighting/yellow_flower/)
 
 [![Light field views](light_field/images/yellow/views.jpg)](light_field/)
 

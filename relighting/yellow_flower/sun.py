@@ -1,5 +1,6 @@
 """The flower under a simulated sun, ray by ray, to compare with the photographs.
 
+    python sun.py --save                # the whole flower as triangles, work/sunlit_flower.npz
     python sun.py                       # after relief.py: work/sun_match.png and the numbers (10 seconds); --cup: the underside, work/cup.png
 """
 import os
@@ -44,7 +45,8 @@ def sunlit_scene(S=None):
     V.append(to_view(cv)); N.append(cn @ AX.T); C.append(cc); Q.append(cq + n0)
     v, n, c, tri = [np.concatenate(q) for q in (V, N, C, Q)]
     kind = np.r_[np.zeros(np_, int), np.ones(len(used), int), np.full(len(cv), 2)]
-    return dict(S, v=v.astype(np.float32), n=n.astype(np.float32), top=c.astype(np.float32), low=c.astype(np.float32), tri=tri.astype(np.int32), petal=kind == 0)
+    area = np.linalg.norm(np.cross(v[tri[:, 1]] - v[tri[:, 0]], v[tri[:, 2]] - v[tri[:, 0]]), axis=1) / 2
+    return dict(S, v=v.astype(np.float32), n=n.astype(np.float32), top=c.astype(np.float32), low=c.astype(np.float32), tri=tri.astype(np.int32), petal=kind == 0, kind=kind[tri[:, 0]], area=area.astype(np.float32))
 
 
 def render(rays, S, R, t, f, cx, cy, W, H, to_sun, sun=SUN, shade=SHADE, shadows=True, paper=None, ss=2, soft=0.0046, seed=0):
@@ -97,6 +99,8 @@ def cup_views(S, size=640):
 
 def main():
     S = sunlit_scene()
+    if "--save" in sys.argv:                                    # for train_yellow.py --sunlit
+        return np.savez(os.path.join(WORK, "sunlit_flower.npz"), **S)
     if "--cup" in sys.argv:
         return cup_views(S)
     rays, fr = Rays(S), B.Frame()

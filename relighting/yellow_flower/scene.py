@@ -180,8 +180,8 @@ class Rays:
         return box(B.srgb(c) * a[:, None]).astype(np.float32), box(a.astype(np.float32))[..., 0]
 
 
-def load_scene():
-    return dict(np.load(os.path.join(WORK, "flower.npz")))
+def load_scene(name="flower"):
+    return dict(np.load(os.path.join(WORK, name + ".npz")))
 
 
 def orbit(spin, elev, dist=6.0):
