@@ -1,6 +1,6 @@
 # Pictures and live 3D in one VR app
 
-**[Open the app](https://oyetkin.github.io/SpecimenViewer/multimodal_vr_app/)** in the Quest browser and press *Enter VR*, or look at it on a computer.
+**[Open the app](https://oyetkin.github.io/SpecimenViewer/)** (the site's main page) in the Quest browser and press *Enter VR*, or look at it on a computer.
 
 The [four layers](../four_layer/) of the purple flower and a Gaussian splat, in two forms:
 
@@ -23,7 +23,7 @@ Layers 1 and 5 come from photographs alone. Layers 2 to 4 come from the fitted m
 
 ## The yellow flower
 
-**[Open it](https://oyetkin.github.io/SpecimenViewer/multimodal_vr_app/?flower=yellow)**, or press *Yellow flower* on the page (*Yellow 3D* in the headset).
+**[Open it](https://oyetkin.github.io/SpecimenViewer/multimodal_vr_app/?flower=yellow)**, or press *Yellow flower* on the page (*Yellow 3D* or *☀ Sunlit 3D* in the headset).
 
 ![Photo, live model, and the live model from the side and from below](images/yellow.jpg)
 
@@ -53,8 +53,8 @@ The clean model is shown about 1.8 times brighter than it was baked, a little mo
 **The lamp of layer 7** stands in the room while the flower turns under it. *Soft light*, *Lamp left*, *Lamp right*, *Lamp behind* and *No light* follow each other with the button under the layer names, or G on a keyboard.
 A worker works out the light and shadow of every splat each time the flower has turned by about a degree, so the shadows can come a moment late. Layers 6 to 8 load after everything else (about 10 MB, and 20 MB for the pictures of layer 8).
 
-**The sun of layers 9 to 11** starts where it stood during the scan. On the page, drag the yellow dot on the dial: its middle is your side of the flower, its rim lies behind the flower. In the headset press *Sun in hand*,
-then hold the trigger or pinch: the light comes from where your hand is. *Photo sun* puts it back. The sun stands still in the room while the flower turns. Shadows are worked out in every frame (a 2048 × 2048 shadow map, 220,000 triangles).
+**The sun of layers 9 to 11** starts where it stood during the scan. On the page, drag the yellow dot on the dial: its middle is your side of the flower, its rim lies behind the flower. In the headset a sun hangs beside the flower: point at it, pinch or pull the trigger,
+and carry it. The light comes from where your hand is, and the sun stays where you let go. With *☀ Sun in hand* on, any pinch or trigger brings the sun to that hand. *Photo sun* puts it back. The sun stands still in the room while the flower turns. Shadows are worked out in every frame (a 2048 × 2048 shadow map, 220,000 triangles).
 The light field takes its light from the model, so its shadows are the model's.
 *Paper* shows the sheet and the shadow on it.
 
@@ -80,6 +80,13 @@ The render pictures were made just before the underside was remodelled. From abo
 
 ## In VR
 
+![With controllers, and with hands and "Sun in hand" on](images/hands_and_sun.jpg)
+
+*Emulated headset. Left: controllers in use, the sun waits beside the flower. Right: hands in use, Sun in hand is on.*
+
+**Hands or controllers.** The board on the left shows which of the two is in use and what each gesture does. To change, put both controllers down and hold up your hands, or pick a controller up. Press the other tab to read its help
+first; *Help* on the panel hides the board. Left and right do the same, and while one hand carries the sun the other turns the flower.
+
 ![Left and right eye in the emulated headset](images/vr.jpg)
 
 *Both eyes' views in an emulated headset. Top: live model. Bottom: pictures.*
@@ -87,7 +94,9 @@ The render pictures were made just before the underside was remodelled. From abo
 | Action | Controllers | Hands |
 |---|---|---|
 | Live 3D or pictures | Panel, or press the thumbstick | Panel |
-| Transparent lines and points | Button under the layer names | Same |
+| Take the sun (sunlit layers) | Point at it, hold the trigger and carry it | Point at it or touch it, pinch and carry it |
+| Go to another view | Column left of the panel | Same |
+| Transparent lines and points | Panel, or button under the layer names | Same |
 | Change layer | Names beside the flower, panel, or A / X | Same, by pinch or poke |
 | Turn and tilt | Hold trigger or grip and move, or thumbstick | Pinch and move |
 | Resize | Both triggers, pull apart | Both hands |
@@ -103,7 +112,7 @@ On a phone, the arrow at the top hides and shows the buttons.
 On a computer: drag, arrow keys, wheel to zoom, 1 to 9 and 0 for the layer, L for live or pictures, T for transparent, G for the lamp of the clean splat.
 The live flower can be tilted without limit there, right over the top and from below. In VR it stops at 15° below and 90° above.
 
-**Transparent** (off at the start) is for the live wireframe and point cloud: what a surface would hide shows through, fainter.
+**Transparent** (on at the start) is for the live wireframe and point cloud: what a surface would hide shows through, fainter.
 The pictures are finished drawings, so the box is grey there.
 
 ![Wireframe and point cloud, each without and with Transparent](images/transparent.jpg)
@@ -173,7 +182,7 @@ edge of the photographs in VR.
 ## What was tested
 
 In desktop Chromium with software graphics: every layer in each of its forms, ASTC and BC7. In an emulated headset ([IWER](https://github.com/meta-quest/immersive-web-emulation-runtime)):
-layer buttons, panel, thumbstick, grabbing, head tracking, and gliding down to the scan's height; the clean and sunlit layers of the yellow flower in both eyes, and the lamp button and the sun by script. **Not tested on a real Quest 2**, so
+layer buttons, panel, thumbstick, grabbing, head tracking, and gliding down to the scan's height; the clean and sunlit layers of the yellow flower in both eyes, and the lamp button; taking, carrying and letting go of the sun with controllers and hands; changing from controllers to hands. **Not tested on a real Quest 2**, so
 the frame rate (the yellow model has 288,000 triangles) and whether its browser grants 1.4 GB are open questions. `?mb=800` at the end of the address sets a smaller budget, `?scale=1.3` a sharper picture in the headset.
 
 ## Files
@@ -181,6 +190,8 @@ the frame rate (the yellow model has 288,000 triangles) and whether its browser 
 | File | |
 |---|---|
 | `index.html`, `app.js`, `vr.js`, `gpu.js` | Page, state and loading, VR, drawing. Plain WebGL 2 and WebXR, no framework |
+| `guide.js` | The board on hands and controllers, the sun's icon and hints |
+| `../views.js` | The list of all views, for the menu and the buttons in VR |
 | `pictures.js`, `splats.js`, `lit.js` | Workers: unpacking pictures, sorting splats, lighting the clean splat |
 | `data/`, `yellow/` | KTX2 rings, live flower, paint, palettes; the same for the yellow flower |
 | `tools/pack_textures.py`, `tools/bake_model.py` | Make `data/` |

@@ -19,7 +19,7 @@ const FLOWERS = {
   yellow: { title: "Yellow flower", data: "yellow/", pics: [1, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0], live: [0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1], angle: 0, elev: 0, low: -90, high: 90, wide: 1.45, cut: 99, grid: true },
 };
 const flowerName = query.get("flower") === "yellow" ? "yellow" : "purple";
-export const spec = FLOWERS[flowerName], otherFlower = flowerName === "yellow" ? ["Purple 3D", "?flower=purple"] : ["Yellow 3D", "?flower=yellow"];
+export const spec = FLOWERS[flowerName];
 export const NAMES = ["Real scan", "Blender render", "Wireframe", "Point cloud", ...(spec.grid ? ["Light field", "Clean model", "Clean splat", "Clean light field", "Sunlit model", "Sunlit splat", "Sunlit light field"] : ["Gaussian splat"])];
 export const SCAN = 0, SPLAT = spec.grid ? 6 : 4, FIELD = spec.grid ? 4 : -1, CLEAN = spec.grid ? 5 : -1, CLEAN_FIELD = spec.grid ? 7 : -1, SUNLIT = spec.grid ? 8 : -1, SUN_SPLAT = SUNLIT + 1, SUN_FIELD = spec.grid ? 10 : -1;
 export const isField = layer => spec.grid && (layer === FIELD || layer === CLEAN_FIELD || layer === SUN_FIELD);
@@ -31,7 +31,7 @@ export const LIGHTS = [
 export const has = (layer, live) => !!(live ? spec.live : spec.pics)[layer];
 
 // ---- what is on show. angle: the scan's turntable angle in degrees; elev: degrees above the scan camera.
-export const state = { layer: 1, live: true, angle: 178, elev: 0, zoom: 1, through: false, light: 0, sun: null, paper: true, dirty: true, xr: null, headElev: 0 };   // headElev: added by the head's height in VR
+export const state = { layer: 1, live: true, angle: 178, elev: 0, zoom: 1, through: true, light: 0, sun: null, paper: true, dirty: true, xr: null, headElev: 0 };   // headElev: added by the head's height in VR
 const LOW = spec.low, HIGH = spec.high;  // how far the live flower tilts in VR; on the page it turns right over. The pictures have 0 to 90
 const SPLAT_HIGH = 15;                   // the same for the splat, which falls apart further from the height of its photographs
 const FIELD_REACH = 25;                  // the light field, either way: beyond, too much shows that no photograph saw
@@ -383,7 +383,7 @@ function loop(now) {
   if (!state.dirty) return;
   state.dirty = false;
   draw(); hud();
-  if (now - hashAt > 300) { hashAt = now; history.replaceState(null, "", `${location.search}#l=${state.layer}&live=${+state.live}&a=${state.angle.toFixed(1)}&e=${state.elev.toFixed(spec.grid ? 1 : 0)}${state.through ? "&t=1" : ""}${state.light ? `&g=${state.light}` : ""}${hasSun() && state.sun ? `&s=${state.sun.map(v => v.toFixed(2))}${state.paper ? "" : "&p=0"}` : ""}`); }
+  if (now - hashAt > 300) { hashAt = now; history.replaceState(null, "", `${location.search}#l=${state.layer}&live=${+state.live}&a=${state.angle.toFixed(1)}&e=${state.elev.toFixed(spec.grid ? 1 : 0)}${state.through ? "" : "&t=0"}${state.light ? `&g=${state.light}` : ""}${hasSun() && state.sun ? `&s=${state.sun.map(v => v.toFixed(2))}${state.paper ? "" : "&p=0"}` : ""}`); }
 }
 export function resume() { state.xr = null; state.headElev = 0; changed(); requestAnimationFrame(loop); }
 
@@ -500,9 +500,10 @@ async function start() {
   $("live").onclick = () => show(wanted().layer, true);
   $("pics").onclick = () => show(wanted().layer, false);
   const h = new URLSearchParams(location.hash.slice(1)), num = (k, lo, hi, d) => h.has(k) && isFinite(+h.get(k)) ? Math.max(lo, Math.min(hi, +h.get(k))) : d;
+  if (!h.has("l") && query.has("l")) h.set("l", query.get("l"));                // ?l=8, for links between pages: in the headset, nothing after a # is passed on
   const layer = Math.round(num("l", 0, NAMES.length - 1, 1)), live = h.get("live") !== "0";
-  prefer = live;
-  Object.assign(state, { layer, live: has(layer, live) ? live : !live, angle: num("a", -360, 360, spec.angle), elev: num("e", -180, 180, spec.elev), through: h.get("t") === "1", light: Math.round(num("g", 0, LIGHTS.length - 1, 0)), paper: h.get("p") !== "0" });
+  prefer = live || !has(layer, true);    // live, unless pictures were chosen where there was a choice
+  Object.assign(state, { layer, live: has(layer, live) ? live : !live, angle: num("a", -360, 360, spec.angle), elev: num("e", -180, 180, spec.elev), through: h.get("t") !== "0", light: Math.round(num("g", 0, LIGHTS.length - 1, 0)), paper: h.get("p") !== "0" });
   const sun = (h.get("s") || "").split(",").map(Number); if (sun.length === 3 && sun.every(isFinite)) setSun(sun);
   const pictures = await fetch(spec.data + "pictures.json").then(r => r.json());
   if (spec.grid) {

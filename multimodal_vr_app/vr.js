@@ -1,7 +1,8 @@
 // VR: the specimen stands 1.2 m ahead, in the same place whether it is a pair of pictures or the live flower.
-import { state, S, STEP, L, gpu, NAMES, SPLAT, SUN_SPLAT, sortSunSplats, isField, drawField, drawLayer, canLight, nextLight, hasSun, setSun, photoSun, showPaper, prepareSun, LIGHTS, pace, has, seeThrough, canSeeThrough, turnBy, tiltTo, show, plan, wanted, tick, uploadSome, loaded, column, rowOf, stepCount,
-  spec, otherFlower, drawGrid, turnTo, readyPictures, liveMatrix, sortSplats, lensDistance, resume, mark, ground } from "./app.js";
+import { state, S, STEP, L, gpu, NAMES, SPLAT, SUNLIT, SUN_SPLAT, sortSunSplats, isField, drawField, drawLayer, canLight, nextLight, hasSun, setSun, photoSun, showPaper, prepareSun, LIGHTS, pace, has, seeThrough, canSeeThrough, turnBy, tiltTo, show, plan, wanted, tick, uploadSome, loaded, column, rowOf, stepCount,
+  spec, drawGrid, turnTo, readyPictures, liveMatrix, sortSplats, lensDistance, resume, mark, ground } from "./app.js";
 import { M4 } from "./gpu.js";
+import { Guide, sunIcon, sunCanvas, hintCanvas } from "./guide.js";
 
 const V = {
   add: (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]], sub: (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]],
@@ -10,8 +11,7 @@ const V = {
   norm: a => { const l = Math.hypot(...a) || 1; return a.map(v => v / l); }, of: p => [p.x, p.y, p.z],
   rot: (q, v) => { const u = [q.x, q.y, q.z], s = q.w; return V.add(V.add(V.mul(u, 2 * V.dot(u, v)), V.mul(v, s * s - V.dot(u, u))), V.mul(V.cross(u, v), 2 * s)); },
 };
-const links = () => [otherFlower, ["Four layers", "../index.html"], ["Seedling", "../360_scan_seedling.html"], ["Purple flower", "../360_scan_purple_flower.html"],
-  ["White flower", "../360_scan_white_flower.html"], ["Flower bud", "../360_scan_flower_bud.html"], ["LED", "../360_scan_led.html"]];
+const links = () => window.SPECIMEN_LINKS || [];                            // every page that has VR: ../views.js
 const MIN = 0.3, MAX = 4, SPAN = 355;    // SPAN: degrees that half a metre of hand travel turns, as in the other viewers
 let xr = null;
 
@@ -44,7 +44,7 @@ function eyeRoll(col, row) {
 
 // ---- buttons
 const live = () => wanted().live;
-const PANEL = [
+const panel = () => [
   { t: "Live 3D", act: () => show(wanted().layer, true), on: live, dim: () => !has(wanted().layer, true) },
   { t: "Pictures", act: () => show(wanted().layer, false), on: () => !live(), dim: () => !has(wanted().layer, false) },
   { t: "◀ Layer", act: () => nextLayer(-1) },
@@ -59,14 +59,30 @@ const PANEL = [
   { t: "Spin", act: () => { xr.spin = !xr.spin; }, on: () => xr.spin, dim: () => isField(wanted().layer) },
   { t: "Lower", act: () => { tiltTo(state.elev - 5); plan(); } },
   { t: "Higher", act: () => { tiltTo(state.elev + 5); plan(); } },
-  { t: "Recenter", act: () => { xr.place = null; xr.now = true; } },
+  { t: "Recenter", act: () => { xr.place = null; xr.sunAt = null; xr.now = true; } },
   { t: "Exit VR", act: () => xr.session.end() },
+  ...(spec.grid ? [{ t: "Sun in hand", icon: sunIcon, act: () => sunInHand(), on: () => xr.torch && hasSun() }, { t: "Photo sun", act: () => photoLight(), dim: () => !hasSun() }]
+    : [{ t: "Sunlit flower", icon: sunIcon, act: () => open(links().find(v => /[?&]l=8/.test(v.url))) }]),
+  { t: "Transparent", act: () => seeThrough(!state.through), on: () => state.through && canSeeThrough(), dim: () => !canSeeThrough() },
+  { t: "Help", act: () => { xr.help = !xr.help; }, on: () => xr.help },
 ];
-const side = () => NAMES.map((t, i) => ({ t, act: () => show(i), on: () => wanted().layer === i }))
-  .concat({ t: "Transparent", act: () => seeThrough(!state.through), on: () => state.through, dim: () => !canSeeThrough() }, ...(spec.grid ? [{ t: () => LIGHTS[state.light].t, act: () => nextLight(), dim: () => !canLight() },
-    { t: "Sun in hand", act: () => { xr.torch = !xr.torch; }, on: () => xr.torch && hasSun(), dim: () => !hasSun() }, { t: "Photo sun", act: photoSun, dim: () => !hasSun() },
+/** The sun goes along with the hand that pinches or pulls the trigger. From a layer without a sun, go to one that has it. */
+function sunInHand() {
+  if (hasSun()) xr.torch = !xr.torch; else { show(SUNLIT, true); xr.torch = true; }
+}
+function photoLight() { xr.sunAt = null; photoSun(); }
+const open = v => { if (v) location.href = v.url; };
+const side = () => NAMES.map((t, i) => ({ t, icon: spec.grid && i >= SUNLIT ? sunIcon : null, act: () => show(i), on: () => wanted().layer === i }))
+  .concat({ t: "Transparent", act: () => seeThrough(!state.through), on: () => state.through && canSeeThrough(), dim: () => !canSeeThrough() }, ...(spec.grid ? [{ t: () => LIGHTS[state.light].t, act: () => nextLight(), dim: () => !canLight() },
+    { t: "Sun in hand", icon: sunIcon, act: sunInHand, on: () => xr.torch && hasSun() }, { t: "Photo sun", act: photoLight, dim: () => !hasSun() },
     { t: "Paper", act: () => showPaper(!state.paper), on: () => state.paper && hasSun(), dim: () => !hasSun() }] : []));
-const pages = () => links().map(([t, url]) => ({ t, act: () => { location.href = url; } }));
+/** The two forms of the yellow flower's page are one page: no loading between them. */
+const pages = () => links().map(v => {
+  const sun = /[?&]l=8/.test(v.url), t = v.label.replace("☀ ", ""), icon = sun ? sunIcon : null;
+  if (spec.grid && sun) return { t, icon, act: () => show(SUNLIT, true), on: () => hasSun() };
+  if (v.here) return { t, icon, act: () => { if (hasSun()) show(1, true); }, on: () => !hasSun() };
+  return { t, icon, act: () => open(v) };
+});
 const nextLayer = d => show((wanted().layer + d + NAMES.length) % NAMES.length);
 const size = f => { xr.scale = Math.max(MIN, Math.min(MAX, f)); };
 
@@ -93,7 +109,9 @@ class Board {
       const x = i % this.cols * w, y = Math.floor(i / this.cols) * h, dim = b.dim && b.dim(), on = b.on && b.on();
       g.fillStyle = dim ? "#26262a" : on ? "#b8322b" : xr.hover === b ? "#3d6fe0" : "#3a3a42";
       g.beginPath(); g.roundRect(x + w * 0.04, y + h * 0.08, w * 0.92, h * 0.84, 18); g.fill();
-      g.fillStyle = dim ? "#777" : "#fff"; g.fillText(label(b), x + w / 2, y + h / 2, w * 0.86);
+      g.fillStyle = dim ? "#777" : "#fff";
+      if (b.icon) { b.icon(g, x + w * 0.04 + h * 0.4, y + h / 2, h * 0.3); g.fillText(label(b), x + w / 2 + h * 0.34, y + h / 2, w * 0.86 - h * 0.76); }
+      else g.fillText(label(b), x + w / 2, y + h / 2, w * 0.86);
     });
     this.tex = gpu.canvasTexture(this.canvas, this.tex);
   }
@@ -113,7 +131,7 @@ function settle(pose) {                  // in front of the head, facing it
     pv: V.norm(V.add(V.mul(up, Math.cos(lean)), V.mul(f, Math.sin(lean)))) };
 }
 function quads() {
-  const { r, up, photo, panel, pv } = xr.place, h = 0.8 * xr.scale, w = h * S.width / S.height, ph = 0.19;
+  const { r, up, photo, pv } = xr.place, panel = V.sub(xr.place.panel, V.mul(pv, 0.024)), h = 0.8 * xr.scale, w = h * S.width / S.height, ph = 0.2375;
   const q = xr.q = {
     panel: { c: panel, u: r, v: pv, w: 0.3, h: ph, board: xr.panel },
     handle: { c: V.add(panel, V.mul(pv, ph / 2 + 0.02)), u: r, v: pv, w: 0.18, h: 0.028, tex: xr.grey },
@@ -121,8 +139,10 @@ function quads() {
     label: { c: V.add(photo, [0, -h / 2 - 0.06 - (state.live ? 0.13 * xr.scale : 0), 0]), u: r, v: up, w: 0.8, h: 0.06, tex: xr.labelTex },
     side: { c: V.add(photo, V.mul(r, w * spec.wide / 2 + 0.03 + 0.15)), u: r, v: up, w: 0.3, h: (xr.side.items.length > 10 ? 0.052 : xr.side.items.length > 7 ? 0.072 : 0.0875) * xr.side.items.length, board: xr.side },
   };
-  for (const b of [q.panel, q.pages, q.side]) b.tex = b.board.tex;
-  return [q.panel, q.handle, q.pages, q.label, q.side];
+  if (xr.help) q.guide = { c: V.sub(photo, V.mul(r, w * spec.wide / 2 + 0.03 + 0.27)), u: r, v: up, w: 0.54, h: 0.54 * xr.guide.canvas.height / xr.guide.canvas.width, board: xr.guide };
+  const boards = [q.panel, q.pages, q.side, ...(q.guide ? [q.guide] : [])];
+  for (const b of boards) b.tex = b.board.tex;
+  return [q.handle, q.label, ...boards];
 }
 function hitQuad(q, o, d) {              // ray against a quad -> { x, y in 0..1, t, p }
   const n = V.cross(q.u, q.v), den = V.dot(d, n);
@@ -151,6 +171,48 @@ function caption() {
   xr.labelTex = gpu.canvasTexture(c, xr.labelTex);
 }
 
+// ---- the sun, to be picked up
+const holder = () => [...xr.drags].find(([, d]) => d.sun);                   // [the hand that carries it, ...]
+/** Where the sun hangs while no hand carries it: where it was let go, else beside the flower, never in front of it, on the side its light comes from. */
+function sunPlace() {
+  if (xr.sunAt) return xr.sunAt;
+  const { r, up, f, photo } = xr.place, [x, y, z] = state.sun, l = Math.hypot(x, y), o = l > 0.1 ? [x / l * 0.35, y / l * 0.35, z * 0.1] : [0, -0.35, z * 0.1];
+  return V.add(photo, V.add(V.add(V.mul(r, o[0]), V.mul(up, -o[1])), V.mul(f, o[2])));
+}
+/** Does this hand reach for the sun, by pointing at it or by touching it? */
+function atSun(src, frame) {
+  if (!hasSun(state.layer) || !state.sun || xr.torch || holder()) return false;
+  const at = sunPlace(), rp = frame.getPose(src.targetRaySpace, xr.space), gp = frame.getPose(src.gripSpace || src.targetRaySpace, xr.space);
+  if (gp && Math.hypot(...V.sub(V.of(gp.transform.position), at)) < 0.12) return true;
+  if (!rp) return false;
+  const to = V.sub(at, V.of(rp.transform.position)), d = V.rot(rp.transform.orientation, [0, 0, -1]), t = V.dot(to, d);
+  return t > 0 && Math.hypot(...V.sub(to, V.mul(d, t))) < 0.055;
+}
+/** The sun and what to do with it, written where it is needed: beside the sun, or beside each free hand once "Sun in hand" is on. */
+function sunQuads(frame) {
+  if (!hasSun(state.layer) || !state.sun) return [];
+  const { r, up } = xr.place, list = [], held = holder();
+  const icon = (c, size, lit) => list.push({ c, u: r, v: up, w: size, h: size, tex: lit ? xr.sunTex : xr.dimSunTex });
+  const text = (c, src, what, w = 0.24) => { const t = `${src && src.hand ? "Pinch" : "Pull the trigger"} ${what}`, tex = hint(t); list.push({ c, u: r, v: up, w, h: w * 96 / 640, tex }); };
+  if (held) icon(xr.sunAt || sunPlace(), 0.1, true);
+  else if (!xr.torch) {
+    const at = sunPlace(), reach = [...xr.session.inputSources].find(s => atSun(s, frame));
+    icon(at, reach ? 0.12 : 0.09, true); text(V.sub(at, V.mul(up, 0.085)), reach || { hand: xr.device === "hands" }, "to take the sun", 0.3);
+  }
+  if (xr.torch) for (const src of xr.session.inputSources) {
+    const p = (!held || held[0] !== src) && frame.getPose(src.gripSpace || src.targetRaySpace, xr.space);
+    if (!p) continue;
+    const c = V.add(V.of(p.transform.position), V.mul(up, 0.11));
+    if (!held) icon(c, 0.06, false);
+    if (!held) text(V.add(c, V.mul(up, 0.05)), src, "to activate the sun", 0.17);
+  }
+  return list;
+}
+function hint(t) {
+  if (!xr.hints.has(t)) xr.hints.set(t, gpu.canvasTexture(hintCanvas(t)));
+  return xr.hints.get(t);
+}
+
 // ---- hands and controllers
 const joint = (frame, hand, name) => { const j = hand.get(name), p = j && frame.getJointPose(j, xr.space); return p ? V.of(p.transform.position) : null; };
 const buttonsUnder = (o, d) => {         // the nearest thing a ray meets
@@ -161,7 +223,9 @@ const buttonsUnder = (o, d) => {         // the nearest thing a ray meets
 };
 function input(frame, dt) {
   xr.hover = null; xr.dots = []; xr.cursors = [];
-  for (const src of xr.session.inputSources) {
+  const sources = [...xr.session.inputSources], hands = sources.some(s => s.hand), pads = sources.some(s => !s.hand && s.gamepad);
+  if (hands !== pads) xr.device = hands ? "hands" : "controllers";            // (both at once, or neither: as it was)
+  for (const src of sources) {
     const rp = frame.getPose(src.targetRaySpace, xr.space);
     if (rp) {
       const b = buttonsUnder(V.of(rp.transform.position), V.rot(rp.transform.orientation, [0, 0, -1]));
@@ -191,16 +255,20 @@ function input(frame, dt) {
   const place = src => { const p = frame.getPose(src.gripSpace || src.targetRaySpace, xr.space); return p && V.of(p.transform.position); };
   for (const [src, m] of xr.moves) { const p = place(src); if (p) xr.place[m.what] = V.add(p, m.offset); }
   const held = [...xr.drags].map(([src, d]) => [d, place(src)]).filter(x => x[1]);
+  const sun = held.find(([d]) => d.sun);
+  if (sun) {                             // the sun shines from where the hand is, from three times as far off to every side
+    held.splice(held.indexOf(sun), 1);
+    const o = V.sub(sun[1], xr.place.photo), { r, up, f } = xr.place;
+    xr.sunAt = V.add(sun[1], V.mul(up, 0.07));
+    if (hasSun(state.layer)) setSun([V.dot(o, r) * 3, -V.dot(o, up) * 3, V.dot(o, f)]);
+  }
   if (held.length >= 2) {                // both hands: pull apart to enlarge
     const gap = Math.hypot(...V.sub(held[0][1], held[1][1]));
     if (!xr.pull) xr.pull = { gap: Math.max(0.05, gap), scale: xr.scale };
     if (Math.abs(gap - xr.pull.gap) > 0.03) size(xr.pull.scale * gap / xr.pull.gap);
   } else {
     xr.pull = null;
-    if (held.length === 1 && xr.torch && hasSun(state.layer)) {                // the sun shines from where the hand is, from three times as far off to every side
-      const o = V.sub(held[0][1], xr.place.photo), { r, up, f } = xr.place;
-      setSun([V.dot(o, r) * 3, -V.dot(o, up) * 3, V.dot(o, f)]);
-    } else if (held.length === 1) {      // one hand: turn and tilt
+    if (held.length === 1) {             // one hand: turn and tilt
       const [d, p] = held[0];
       if (!d.start) Object.assign(d, { start: p, angle: state.angle, elev: state.elev });
       const m = V.sub(p, d.start);
@@ -213,6 +281,7 @@ function input(frame, dt) {
 function selectStart(e) {
   if (!xr.q) return;
   const src = e.inputSource, rp = e.frame.getPose(src.targetRaySpace, xr.space);
+  if (atSun(src, e.frame)) { grab(src, true); return; }
   if (rp) {
     const b = buttonsUnder(V.of(rp.transform.position), V.rot(rp.transform.orientation, [0, 0, -1]));
     if (b) {
@@ -222,9 +291,9 @@ function selectStart(e) {
       return;
     }
   }
-  grab(src);
+  grab(src, xr.torch && hasSun(state.layer) && !holder());                    // one hand has the sun, the other one turns the flower
 }
-function grab(src) { if (!xr.drags.has(src) && !xr.moves.has(src)) { xr.drags.set(src, {}); xr.pull = null; } }
+function grab(src, sun = false) { if (!xr.drags.has(src) && !xr.moves.has(src)) { xr.drags.set(src, { sun }); xr.pull = null; } }
 function release(e) {
   xr.moves.delete(e.inputSource);
   if (!xr.drags.delete(e.inputSource)) return;
@@ -260,10 +329,12 @@ function vrFrame(now, frame) {
   state.headElev = xr.headElev;
   if (!state.live && rowOf(state.layer, viewElev()) !== xr.row) { xr.row = rowOf(state.layer, viewElev()); plan(); }
   for (const b of [xr.panel, xr.side, xr.pages]) b.refresh();
+  if (xr.help) xr.guide.refresh(xr, gpu);
   caption();
   const list = quads(), { r, up } = xr.place;
   for (const c of xr.dots) list.push({ c, u: r, v: up, w: 0.007, h: 0.007, tex: xr.blue });
   for (const c of xr.cursors) list.push({ c, u: r, v: up, w: 0.012, h: 0.012, tex: xr.white });
+  list.push(...sunQuads(frame));
   gpu.setQuads(list);
   const room = roomMatrix(), here = gpu.live ? M4.mul(room, liveMatrix(state.layer)) : null, M = state.live ? here : null;
   if (M && state.layer === SPLAT) sortSplats(M4.mul(pose.transform.inverse.matrix, M));
@@ -288,9 +359,10 @@ async function enter(button, scale) {
   const session = await navigator.xr.requestSession("immersive-vr", { optionalFeatures: ["local-floor", "hand-tracking"] }), gl = gpu.gl;
   await gl.makeXRCompatible();
   xr = window.app.xr = { session, space: null, place: null, q: null, wait: 0, now: false, scale: 1, spin: false, hover: null, pressed: 0,
-    swap: true, torch: false, head: 2, depth: 3 * STEP, reach: 0.6, headAngle: 0, headElev: 0,         // eyes swapped, head tracking reversed: as the other viewers start
+    swap: true, torch: false, sunAt: null, device: "controllers", help: true, hints: new Map(), head: 2, depth: 3 * STEP, reach: 0.6, headAngle: 0, headElev: 0,         // eyes swapped, head tracking reversed: as the other viewers start
     drags: new Map(), moves: new Map(), pokes: new Map(), down: new Map(), pull: null, dots: [], cursors: [], fps: 0, second: 0, count: 0, frames: 0,
-    panel: new Board(PANEL, 4, 250, 118), side: new Board(side(), 1, 400, 116), pages: new Board(pages(), 1, 330, 95),
+    panel: new Board(panel(), 4, 250, 118), side: new Board(side(), 1, 400, 116), pages: new Board(pages(), 1, 330, 95),
+    guide: new Guide(spec.grid), sunTex: gpu.canvasTexture(sunCanvas(true)), dimSunTex: gpu.canvasTexture(sunCanvas(false)),
     labelCanvas: Object.assign(document.createElement("canvas"), { width: 1280, height: 96 }), labelTex: null, caption: "",
     grey: gpu.colourTexture([110, 110, 120]), blue: gpu.colourTexture([90, 220, 255]), white: gpu.colourTexture([255, 255, 255]) };
   const layer = new XRWebGLLayer(session, gl, { antialias: true, framebufferScaleFactor: scale });
@@ -312,6 +384,6 @@ async function enter(button, scale) {
 export async function startVR(button, scale) {
   if (!navigator.xr || !await navigator.xr.isSessionSupported("immersive-vr").catch(() => false)) return;
   const go = () => enter(button, scale).catch(e => { console.error(e); alert("Could not start VR: " + e.message); });
-  button.style.display = "block"; button.onclick = go;
+  button.parentElement.hidden = false; button.onclick = go;
   navigator.xr.addEventListener("sessiongranted", go);
 }

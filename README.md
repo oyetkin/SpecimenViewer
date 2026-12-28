@@ -1,22 +1,33 @@
 # SpecimenViewer
 
+**[Open the VR viewer](https://oyetkin.github.io/SpecimenViewer/)**: flowers from microscope and stepper scans as live 3D objects, on screen or in a headset with *Enter VR*. No app needed.
+
+[![The yellow flower in the headset: the board that explains hands and controllers, the sun to pick up, the layers](multimodal_vr_app/images/hands_and_sun.jpg)](https://oyetkin.github.io/SpecimenViewer/multimodal_vr_app/?flower=yellow&l=8)
+
+*In an emulated headset, with controllers and with hands. The flower is generated from the [Blender model](yellow_flower/), its paint and relief from the photographs. Original scan by Bünyamin Emre Efe.*
+
+- **Live 3D and VR:** [purple flower](https://oyetkin.github.io/SpecimenViewer/multimodal_vr_app/?flower=purple) · [yellow flower](https://oyetkin.github.io/SpecimenViewer/multimodal_vr_app/?flower=yellow) · [☀ sunlit flower, move the sun by hand](https://oyetkin.github.io/SpecimenViewer/multimodal_vr_app/?flower=yellow&l=8). How it works: [`multimodal_vr_app/`](multimodal_vr_app/)
+- **Photographs, also in VR:** [four layers: real scan, Blender render, wireframe, point cloud](https://oyetkin.github.io/SpecimenViewer/four_layer/) · [purple flower](https://oyetkin.github.io/SpecimenViewer/360_scan_purple_flower.html) · [seedling](https://oyetkin.github.io/SpecimenViewer/360_scan_seedling.html) · [white flower](https://oyetkin.github.io/SpecimenViewer/360_scan_white_flower.html) · [flower bud](https://oyetkin.github.io/SpecimenViewer/360_scan_flower_bud.html) · [LED](https://oyetkin.github.io/SpecimenViewer/360_scan_led.html)
+
+*All views* on every page leads to every other one. The list is in [`views.js`](views.js).
+
+## Pack your own scan
+
 `pack360.py` packs turntable / multi-layer specimen scans into a single self-contained HTML viewer (drag to rotate, switch layers, WebXR stereo mode for VR headsets).
 
-**Live demos:** [four layers: real scan, Blender render, wireframe, point cloud](https://oyetkin.github.io/SpecimenViewer/) · [the same with live 3D, for VR](https://oyetkin.github.io/SpecimenViewer/multimodal_vr_app/) · [yellow flower, live 3D](https://oyetkin.github.io/SpecimenViewer/multimodal_vr_app/?flower=yellow) · [yellow flower under a movable sun](https://oyetkin.github.io/SpecimenViewer/experiments/gaussian_splatting/relight_sun.html) · [seedling](https://oyetkin.github.io/SpecimenViewer/360_scan_seedling.html) · [purple flower](https://oyetkin.github.io/SpecimenViewer/360_scan_purple_flower.html) · [white flower](https://oyetkin.github.io/SpecimenViewer/360_scan_white_flower.html) · [flower bud](https://oyetkin.github.io/SpecimenViewer/360_scan_flower_bud.html) · [LED](https://oyetkin.github.io/SpecimenViewer/360_scan_led.html)
-
-## Requirements
+### Requirements
 
 Python 3 and Pillow (`pip install pillow`). PyAV is only needed for `-codec h264`.
 
-## Usage
+### Usage
 
 ```
 python pack360.py [-inf_location DIR] layer1/ [layer2/ ...] [-out 3dviewer.html]
 ```
 
-Without a `scan.inf`, a folder of `Frame####.png` is treated as a single-axis 360° sweep. Use `-links "Seedling=index.html,Purple flower=360_scan_purple_flower.html"` to add links between viewer pages. Use `-flip_order` for a scan that turned the other way (the LED example). Run `python pack360.py -h` for all options (`-codec webp|jpg|h264`, `-reverse`, `-stereo_deg`, ...).
+Without a `scan.inf`, a folder of `Frame####.png` is treated as a single-axis 360° sweep. Use `-links "Seedling=index.html,Purple flower=360_scan_purple_flower.html"` to add links between viewer pages, or `-menu views.js` for this site's menu. Use `-flip_order` for a scan that turned the other way (the LED example). Run `python pack360.py -h` for all options (`-codec webp|jpg|h264`, `-reverse`, `-stereo_deg`, ...).
 
-## Examples
+### Examples
 
 ```
 # single-axis 360 scan
@@ -46,7 +57,7 @@ starts again with half the memory.
 The current ring and two above and below come first, then the rest of the layer, then the other layers. Where
 the browser allows it they stay in WebP's own colour format (I420), 0.35 MB for a 420x560 picture instead of 0.94.
 
-## VR
+## VR in the packed pages
 
 ![The LED scan in VR mode: the photo, the control panel and the page links](docs/vr_led.jpg)
 

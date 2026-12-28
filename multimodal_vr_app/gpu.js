@@ -31,7 +31,7 @@ const FIELD = `float colourful(vec3 c){ return clamp((max(c.r,c.g)-c.b)*255./45.
 export const SHADERS = {
   // ---- flat things: panels, labels, dots
   flat: [`in vec3 p; in vec2 t; uniform mat4 VP; out vec2 uv; void main(){ uv=t; gl_Position=VP*vec4(p,1.); }`,
-    `in vec2 uv; uniform sampler2D tex; out vec4 o; void main(){ o=texture(tex,uv); }`],
+    `in vec2 uv; uniform sampler2D tex; out vec4 o; void main(){ o=texture(tex,uv); if(o.a<.04) discard; }`],
   // ---- one picture on the plane z = Z, enlarged by `grow`; roll turns it upright on the high rings
   block: [`uniform mat4 VP; uniform float grow, Z, aspect; uniform vec2 roll; out vec2 uv;
     void main(){ vec2 c=vec2(gl_VertexID&1, gl_VertexID>>1); vec2 d=(c-0.5)*vec2(aspect,1.);
@@ -443,12 +443,13 @@ export class Gpu {
   drawQuads(VP) {
     const gl = this.gl, u = this.use("flat"), list = this.quadList;
     gl.uniformMatrix4fv(u.VP, false, VP); gl.uniform1i(u.tex, 0); gl.bindVertexArray(this.quads);
+    gl.enable(gl.BLEND); gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);      // soft edges: icons
     for (let i = 0; i < list.length;) {                                     // neighbours with one texture go in one call
       let j = i + 1;
       while (j < list.length && list[j].tex === list[i].tex) j++;
       this.bind(0, gl.TEXTURE_2D, list[i].tex); gl.drawArrays(gl.TRIANGLES, 6 * i, 6 * (j - i));
       i = j;
     }
-    gl.bindVertexArray(null);
+    gl.disable(gl.BLEND); gl.bindVertexArray(null);
   }
 }

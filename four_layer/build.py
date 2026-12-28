@@ -2,8 +2,8 @@
 
     python build.py RINGS LAYERS       # folders written by render_rings.py and render_layers.py
 
-Compresses the pictures to WebP (kept in a temporary folder), then runs pack360.py for the main page
-and for this folder's index.html; both use the ring files stored here.
+Compresses the pictures to WebP (kept in a temporary folder), then runs pack360.py for
+index.html, which uses the ring files stored here.
 """
 import os
 import shutil
@@ -19,9 +19,15 @@ ROOT = os.path.dirname(HERE)
 INF = ("MIN_VERT_FRAME,0\nMAX_VERT_FRAME,95\nMIN_HORIZ_FRAME,1\n"
        "HORIZ_FRAME_INCREMENT,1\nVERT_FRAME_INCREMENT,5\nMAX_HORIZ_FRAME,257\n")
 PER_TURN = "259.1374"            # frames in a full turn, from the fitted rig
-PAGES = [("Four layers", "index.html"), ("Pictures + live 3D", "multimodal_vr_app/"), ("Seedling", "360_scan_seedling.html"),
-         ("Purple flower", "360_scan_purple_flower.html"), ("White flower", "360_scan_white_flower.html"),
-         ("Flower bud", "360_scan_flower_bud.html"), ("LED", "360_scan_led.html")]
+PAGES = [("Purple 3D", "multimodal_vr_app/?flower=purple"),
+         ("Yellow 3D", "multimodal_vr_app/?flower=yellow"),
+         ("☀ Sunlit 3D", "multimodal_vr_app/?flower=yellow&l=8"),
+         ("Four layers", "four_layer/index.html"),
+         ("Purple scan", "360_scan_purple_flower.html"),
+         ("Seedling", "360_scan_seedling.html"),
+         ("White flower", "360_scan_white_flower.html"),
+         ("Flower bud", "360_scan_flower_bud.html"),
+         ("LED", "360_scan_led.html")]          # a fallback: the page takes its menu from ../views.js
 
 
 def webp(job):                   # quality None: lossless
@@ -52,13 +58,10 @@ def main():
         folders.append(out)
     with ProcessPoolExecutor() as pool:
         list(pool.map(webp, jobs, chunksize=32))
-    for out, up in ((os.path.join(HERE, "index.html"), "../"), (os.path.join(ROOT, "index.html"), "")):
-        links = ",".join(f"{label}={up}{url}" for label, url in PAGES)
-        if up:
-            links = links.replace("../index.html", "index.html", 1)
-        subprocess.run([sys.executable, os.path.join(ROOT, "pack360.py"), *folders, "-split", HERE, "-out", out,
-                        "-labels", "Real scan,Blender render,Wireframe,Point cloud", "-title", "Purple flower in four layers",
-                        "-frames360", PER_TURN, "-ring_elev", "-6.6", "-links", links], check=True)
+    links = ",".join(f"{label}=../{url}" for label, url in PAGES).replace("../four_layer/index.html", "index.html")
+    subprocess.run([sys.executable, os.path.join(ROOT, "pack360.py"), *folders, "-split", HERE, "-out", os.path.join(HERE, "index.html"),
+                    "-labels", "Real scan,Blender render,Wireframe,Point cloud", "-title", "Purple flower in four layers",
+                    "-frames360", PER_TURN, "-ring_elev", "-6.6", "-links", links, "-menu", "../views.js"], check=True)
 
 
 if __name__ == "__main__":
