@@ -244,7 +244,14 @@ export class Gpu {
   gl.bindVertexArray(null);
     }
     f.sheet = this.texture(gl.TEXTURE_2D, gl.LINEAR, gl.LINEAR_MIPMAP_LINEAR);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, sheet); gl.generateMipmap(gl.TEXTURE_2D);
+    if (lamps) {                         // two pictures, one above the other: colour, and how much of it the photographs saw
+      const w = sheet.width, h = sheet.height / 2, pen = new OffscreenCanvas(w, 2 * h).getContext("2d");
+      pen.drawImage(sheet, 0, 0);
+      const px = pen.getImageData(0, 0, w, h).data, seen = pen.getImageData(0, h, w, h).data;
+      for (let i = 0; i < px.length; i += 4) px[i + 3] = seen[i];
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(px.buffer));
+    } else gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, sheet);
+    gl.generateMipmap(gl.TEXTURE_2D);
     if (!lamps) {                        // neutral
       f.lamps = this.texture(gl.TEXTURE_2D_ARRAY, gl.LINEAR); f.even = true;
       gl.texImage3D(gl.TEXTURE_2D_ARRAY, 0, gl.RGBA8, 1, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([128, 128, 128, 255]));

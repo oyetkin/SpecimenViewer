@@ -328,7 +328,13 @@ window.lfInfo = { names: LF.names, place: LF.place, middle: LF.middle, S };
 Promise.all([picture(new Blob([bytes(LF.plate)], { type: "image/webp" })), picture(new Blob([bytes(LF.lamps)], { type: "image/png" }))]).then(([b, l]) => {
   const [lw, lh] = LF.lamp, pen = new OffscreenCanvas(lw, lh * COUNT).getContext("2d"); pen.drawImage(l, 0, 0);
   lampTex = texture(gl.TEXTURE_2D_ARRAY); gl.texImage3D(gl.TEXTURE_2D_ARRAY, 0, gl.RGBA8, lw, lh, COUNT, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(pen.getImageData(0, 0, lw, lh * COUNT).data.buffer));
-  plateTex = texture(gl.TEXTURE_2D, true); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, b); gl.generateMipmap(gl.TEXTURE_2D);
+  plateTex = texture(gl.TEXTURE_2D, true); 
+  // two pictures, one above the other: colour, and how much of it the photos saw (as alpha, Safari on the iPhone would turn the colours black)
+  const cv = document.createElement("canvas"), hh = b.height / 2; cv.width = b.width; cv.height = b.height;
+  const brush = cv.getContext("2d"); brush.drawImage(b, 0, 0);
+  const px = brush.getImageData(0, 0, b.width, hh).data, sn = brush.getImageData(0, hh, b.width, hh).data;
+  for (let i = 0; i < px.length; i += 4) px[i + 3] = sn[i];
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, b.width, hh, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(px.buffer)); gl.generateMipmap(gl.TEXTURE_2D);
   size(); $("msg").textContent = ""; window.lfReady = true; requestAnimationFrame(frame);
 }).catch(e => { $("msg").textContent = "Could not start: " + e.message; });
 </script>

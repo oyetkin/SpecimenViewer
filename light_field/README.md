@@ -77,6 +77,8 @@ Now all photographs are evened out against each other before they are merged.
 
 **A violet glow around the petals.** The first brightness maps took in yellow from the petals next door and "corrected" the paper to violet. They now look at the sheet only.
 
+**Black outlines on the iPhone.** The filled-in sheet kept "how much the photographs saw" in the picture's alpha channel, with 0 under the flower. Safari turns colours black where alpha is 0. The two are now kept as two pictures.
+
 **Still wrong:** a faint glow at the tips of the shadow in views from the right; petals end in thin air, since nothing under them was measured; where one petal lies over another, the step between them is stretched, not cut.
 
 ## The clean version

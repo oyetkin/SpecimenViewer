@@ -88,6 +88,8 @@ def main():
     strip = Image.fromarray(lamps.reshape(-1, *lamps.shape[2:]))
     plate = Image.fromarray(np.dstack([plate, np.uint8(seen * 255 + 0.5)]), "RGBA")
     plate.save(os.path.join(a.out, "plate.png"))
+    q = np.asarray(plate)
+    stacked = Image.fromarray(np.vstack([q[..., :3], q[..., 3:].repeat(3, 2)]))
     strip.save(os.path.join(a.out, "lamps.png"))
     log(f"sheet: {100 * (seen[margin:-margin, margin:-margin] == 0).mean():.0f} % of the picture's area hidden in every photo")
 
@@ -103,7 +105,7 @@ def main():
     data = dict(title=a.title or os.path.basename(os.path.normpath(a.folder)), W=g.W, H=g.H, f=g.f, sheet=g.sheet.tolist(), ref=g.ref, margin=margin,
                 R=np.round(g.R, 8).tolist(), t=np.round(g.t, 7).tolist(), place=g.place.tolist(), names=g.names, middle=float(np.median(hh)),
                 px=b64((px).astype("<u2").tobytes()), h=b64(hh.astype("<f4").tobytes()), core=b64(np.uint8(core * 255).tobytes()),
-                tri=b64(tri.astype("<u4").tobytes()), plate=b64(encoded(plate, quality=88, method=6, exact=True)), lamps=b64(encoded(strip, "PNG", optimize=True)), lamp=[lamps.shape[2], lamps.shape[1]], photos=[b64(p) for p in photos])
+                tri=b64(tri.astype("<u4").tobytes()), plate=b64(encoded(stacked, quality=88, method=6)), lamps=b64(encoded(strip, "PNG", optimize=True)), lamp=[lamps.shape[2], lamps.shape[1]], photos=[b64(p) for p in photos])
     with open(os.path.join(HERE, "planar_viewer_template.html"), encoding="utf-8") as fh:
         html = fh.read().replace("/*__LF_DATA__*/null", json.dumps(data, separators=(",", ":")))
     out = os.path.join(a.out, "viewer.html")
