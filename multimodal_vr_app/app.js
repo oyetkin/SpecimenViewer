@@ -5,7 +5,9 @@
 // through the depth found in them, so that they too can be seen live from places in between and a little beyond.
 // Its "clean" layers show the same flower with the light and the shadows of the photographs taken out (relighting/yellow_flower/):
 // the model in soft light, a Gaussian splat that is lit here by a lamp that stands in the room, and the light field of the clean photographs.
+// Its "sunlit" layers have a sun that can be moved, and the shadows it casts (sun.js).
 import { Gpu, M4, specimenMatrix } from "./gpu.js";
+import { SunFlower } from "./sun.js";
 import { startVR } from "./vr.js";
 
 const $ = id => document.getElementById(id);
@@ -14,12 +16,12 @@ const canvas = $("view"), query = new URLSearchParams(location.search);
  *  wide: how far the panel moves aside. cut: a live model ends this far below its middle in VR. */
 const FLOWERS = {
   purple: { title: "Purple flower", data: "data/", pics: [1, 1, 1, 1, 0], live: [0, 1, 1, 1, 1], angle: 178, elev: 20, low: -15, high: 90, wide: 1, cut: 1 },
-  yellow: { title: "Yellow flower", data: "yellow/", pics: [1, 1, 0, 0, 0, 0, 0, 1], live: [0, 1, 1, 1, 1, 1, 1, 1], angle: 0, elev: 0, low: -90, high: 90, wide: 1.45, cut: 99, grid: true },
+  yellow: { title: "Yellow flower", data: "yellow/", pics: [1, 1, 0, 0, 0, 0, 0, 1, 0], live: [0, 1, 1, 1, 1, 1, 1, 1, 1], angle: 0, elev: 0, low: -90, high: 90, wide: 1.45, cut: 99, grid: true },
 };
 const flowerName = query.get("flower") === "yellow" ? "yellow" : "purple";
 export const spec = FLOWERS[flowerName], otherFlower = flowerName === "yellow" ? ["Purple 3D", "?flower=purple"] : ["Yellow 3D", "?flower=yellow"];
-export const NAMES = ["Real scan", "Blender render", "Wireframe", "Point cloud", ...(spec.grid ? ["Light field", "Clean model", "Clean splat", "Clean light field"] : ["Gaussian splat"])];
-export const SCAN = 0, SPLAT = spec.grid ? 6 : 4, FIELD = spec.grid ? 4 : -1, CLEAN = spec.grid ? 5 : -1, CLEAN_FIELD = spec.grid ? 7 : -1;
+export const NAMES = ["Real scan", "Blender render", "Wireframe", "Point cloud", ...(spec.grid ? ["Light field", "Clean model", "Clean splat", "Clean light field", "Sunlit model"] : ["Gaussian splat"])];
+export const SCAN = 0, SPLAT = spec.grid ? 6 : 4, FIELD = spec.grid ? 4 : -1, CLEAN = spec.grid ? 5 : -1, CLEAN_FIELD = spec.grid ? 7 : -1, SUNLIT = spec.grid ? 8 : -1;
 export const isField = layer => spec.grid && (layer === FIELD || layer === CLEAN_FIELD);
 /** Light on the clean splat: lamps in the room, [azimuth (0 = from the viewer, 90 = from the right), height, strength, sharpness], light from all sides, depth of shadows. */
 export const LIGHTS = [
@@ -29,7 +31,7 @@ export const LIGHTS = [
 export const has = (layer, live) => !!(live ? spec.live : spec.pics)[layer];
 
 // ---- what is on show. angle: the scan's turntable angle in degrees; elev: degrees above the scan camera.
-export const state = { layer: 1, live: true, angle: 178, elev: 0, zoom: 1, through: false, light: 0, dirty: true, xr: null, headElev: 0 };   // headElev: added by the head's height in VR
+export const state = { layer: 1, live: true, angle: 178, elev: 0, zoom: 1, through: false, light: 0, sun: null, paper: true, dirty: true, xr: null, headElev: 0 };   // headElev: added by the head's height in VR
 const LOW = spec.low, HIGH = spec.high;  // how far the live flower tilts in VR; on the page it turns right over. The pictures have 0 to 90
 const SPLAT_HIGH = 15;                   // the same for the splat, which falls apart further from the height of its photographs
 const FIELD_REACH = 25;                  // the light field, either way: beyond, too much shows that no photograph saw
@@ -87,6 +89,15 @@ export function seeThrough(on) { state.through = on; mark(); changed(); }
 /** The next light on the clean splat, or light number i. */
 export const canLight = () => spec.grid && wanted().layer === SPLAT;
 export function nextLight(i = state.light + 1) { state.light = (i + LIGHTS.length) % LIGHTS.length; mark(); changed(); }
+
+/** The sun of the sunlit layers: a direction in the room (x right, y down, z away), so the flower turns under it. */
+export const hasSun = (l = wanted().layer) => spec.grid && l >= SUNLIT;
+export function setSun(v) { const l = Math.hypot(...v); if (l > 1e-6) { state.sun = v.map(x => x / l); mark(); changed(); } }
+export const photoSun = () => { if (sunny) setSun(sunny.home); };
+export function showPaper(on) { state.paper = on; mark(); changed(); }
+let sunny = null;
+/** The shadows, before anything else of a frame is drawn. */
+export function prepareSun() { if (sunny && hasSun(state.layer)) sunny.prepare(state.sun, liveMatrix(state.layer), state.paper); }
 
 // ---- pictures: columns are scan steps, rows are heights
 export const stepCount = () => S.hAngles.length;
@@ -255,6 +266,7 @@ export function drawField(VP, VM, M) {
 /** A live layer for one eye, but for the light fields. */
 export function drawLayer(P, V, M, view, room, more) {
   const l = state.layer, clean = spec.grid && l >= CLEAN;
+  if (l === SUNLIT) { if (sunny) sunny.draw(P, V, M, state.paper); return; }
   gpu.drawLive(l === CLEAN ? 1 : l === SPLAT ? 4 : l, P, V, M, spinOf(l), view, room, lensDistance(), { ...more, set: clean ? "clean" : "live", through: state.through });
 }
 export const lensDistance = () => 1 / Math.tan(L.rig.fov_deg * Math.PI / 360);
@@ -284,6 +296,7 @@ const FLIP = new Float32Array([1, 0, 0, 0, 0, -1, 0, 0, 0, 0, -1, 0, 0, 0, 0, 1]
 export const ground = () => lined(state.layer) ? [0, 0, 0, 1] : [0.09, 0.09, 0.1, 1];
 const ONE = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
 function draw() {
+  if (state.live) prepareSun();
   const gl = gpu.gl, dpr = Math.min(3, devicePixelRatio || 1), w = Math.round(innerWidth * dpr), h = Math.round(innerHeight * dpr);
   if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
   gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, w, h);
@@ -323,7 +336,23 @@ export function mark() {
     b.classList.toggle("on", on); b.setAttribute("aria-pressed", on); b.disabled = !has(w.layer, live);
   }
   $("see").hidden = !lined(w.layer); $("through").disabled = !canSeeThrough(); $("through").checked = state.through;
+  $("sun").hidden = !hasSun(); $("paper").checked = state.paper;
+  if (state.sun) {                       // the dial: its middle is the viewer's side, its rim a little behind the flower
+    const [x, y, z] = state.sun, far = Math.acos(Math.max(-1, Math.min(1, -z))) / DIAL, l = Math.hypot(x, y) || 1, k = Math.min(1, far) * 50;
+    $("knob").setAttribute("cx", x / l * k); $("knob").setAttribute("cy", y / l * k);
+  }
   $("light").hidden = !canLight(); $("light").textContent = `Light: ${LIGHTS[state.light].t.toLowerCase()}`;
+}
+
+const DIAL = 150 * Math.PI / 180;
+function dial() {
+  const move = e => {
+    const b = $("dial").getBoundingClientRect(), x = (e.clientX - b.left) / b.width * 2 - 1, y = (e.clientY - b.top) / b.height * 2 - 1, r = Math.hypot(x, y) * 1.12, a = Math.min(1, r) * DIAL;
+    setSun(r < 0.02 ? [0, 0, -1] : [x / Math.hypot(x, y) * Math.sin(a), y / Math.hypot(x, y) * Math.sin(a), -Math.cos(a)]);
+  };
+  $("dial").addEventListener("pointerdown", e => { $("dial").setPointerCapture(e.pointerId); move(e); });
+  $("dial").addEventListener("pointermove", e => { if ($("dial").hasPointerCapture(e.pointerId)) move(e); });
+  $("photosun").onclick = photoSun; $("paper").onchange = e => showPaper(e.target.checked);
 }
 
 let last = 0, hashAt = 0;
@@ -340,7 +369,7 @@ function loop(now) {
   if (!state.dirty) return;
   state.dirty = false;
   draw(); hud();
-  if (now - hashAt > 300) { hashAt = now; history.replaceState(null, "", `${location.search}#l=${state.layer}&live=${+state.live}&a=${state.angle.toFixed(1)}&e=${state.elev.toFixed(spec.grid ? 1 : 0)}${state.through ? "&t=1" : ""}${state.light ? `&g=${state.light}` : ""}`); }
+  if (now - hashAt > 300) { hashAt = now; history.replaceState(null, "", `${location.search}#l=${state.layer}&live=${+state.live}&a=${state.angle.toFixed(1)}&e=${state.elev.toFixed(spec.grid ? 1 : 0)}${state.through ? "&t=1" : ""}${state.light ? `&g=${state.light}` : ""}${hasSun() && state.sun ? `&s=${state.sun.map(v => v.toFixed(2))}${state.paper ? "" : "&p=0"}` : ""}`); }
 }
 export function resume() { state.xr = null; state.headElev = 0; changed(); requestAnimationFrame(loop); }
 
@@ -393,6 +422,14 @@ async function modelFiles(data) {
   for (const [k, { at, type, shape }] of Object.entries(meta.arrays)) A[k] = new types[type](raw, at, shape.reduce((a, b) => a * b, 1));
   return { meta: { ...meta, arrays: A }, paint, backdrop };
 }
+async function loadSun() {
+  const get = n => fetch(spec.data + "sun/" + n);
+  const [meta, raw, petals] = await Promise.all([get("flower.json").then(r => r.json()), get("flower.bin.gz").then(r => r.arrayBuffer()).then(unpacked),
+    get("petals.webp").then(r => r.blob()).then(b => createImageBitmap(b, { colorSpaceConversion: "none", premultiplyAlpha: "none" }))]);
+  sunny = new SunFlower(gpu, meta, raw, petals);
+  if (!state.sun) state.sun = meta.sun;
+  mark(); changed();
+}
 /** The clean layers of the yellow flower come after everything else is on show. */
 async function loadClean() {
   const data = spec.data + "clean/";
@@ -411,7 +448,7 @@ async function loadLive() {
   const { meta, paint, backdrop } = await modelFiles(spec.data), A = meta.arrays;
   L = meta;
   gpu.loadLive(L, paint, backdrop);
-  if (spec.grid) loadField().then(loadClean).catch(e => console.warn(e));
+  if (spec.grid) (hasSun() ? loadSun().then(loadField).then(loadClean) : loadField().then(loadClean).then(loadSun)).catch(e => console.warn(e));
   if (!A.splat) { L.arrays = null; return; }
   sorter = new Worker("splats.js");
   sorter.onmessage = e => { gpu.sortedSplats(e.data); sorting = false; changed(); };
@@ -439,13 +476,14 @@ async function start() {
   $("through").onchange = e => seeThrough(e.target.checked);
   const fold = on => { document.body.classList.toggle("folded", on); $("fold").textContent = on ? "▼" : "▲"; $("fold").setAttribute("aria-expanded", !on); $("fold").setAttribute("aria-label", on ? "Show the buttons" : "Hide the buttons"); };
   $("fold").onclick = () => fold(!document.body.classList.contains("folded"));
-  $("light").onclick = () => nextLight();
+  $("light").onclick = () => nextLight(); dial();
   $("live").onclick = () => show(wanted().layer, true);
   $("pics").onclick = () => show(wanted().layer, false);
   const h = new URLSearchParams(location.hash.slice(1)), num = (k, lo, hi, d) => h.has(k) && isFinite(+h.get(k)) ? Math.max(lo, Math.min(hi, +h.get(k))) : d;
   const layer = Math.round(num("l", 0, NAMES.length - 1, 1)), live = h.get("live") !== "0";
   prefer = live;
-  Object.assign(state, { layer, live: has(layer, live) ? live : !live, angle: num("a", -360, 360, spec.angle), elev: num("e", -180, 180, spec.elev), through: h.get("t") === "1", light: Math.round(num("g", 0, LIGHTS.length - 1, 0)) });
+  Object.assign(state, { layer, live: has(layer, live) ? live : !live, angle: num("a", -360, 360, spec.angle), elev: num("e", -180, 180, spec.elev), through: h.get("t") === "1", light: Math.round(num("g", 0, LIGHTS.length - 1, 0)), paper: h.get("p") !== "0" });
+  const sun = (h.get("s") || "").split(",").map(Number); if (sun.length === 3 && sun.every(isFinite)) setSun(sun);
   const pictures = await fetch(spec.data + "pictures.json").then(r => r.json());
   if (spec.grid) {
     pictures.layers.forEach(Y => { Y.rows = Y.rows.map(u => spec.data + u); });
@@ -463,4 +501,4 @@ async function start() {
   startVR($("vr"), +query.get("scale") || 1).catch(fail);
 }
 start().catch(fail);
-window.app = { state, show, nextLight, stats, turnBy, tiltTo, draw, uploadSome, column, get gpu() { return gpu; }, changed };   // for tests
+window.app = { state, show, setSun, get sunny() { return sunny; }, nextLight, stats, turnBy, tiltTo, draw, uploadSome, column, get gpu() { return gpu; }, changed };   // for tests

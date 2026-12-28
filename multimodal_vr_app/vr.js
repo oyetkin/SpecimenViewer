@@ -1,5 +1,5 @@
 // VR: the specimen stands 1.2 m ahead, in the same place whether it is a pair of pictures or the live flower.
-import { state, S, STEP, L, gpu, NAMES, SPLAT, isField, drawField, drawLayer, canLight, nextLight, LIGHTS, pace, has, seeThrough, canSeeThrough, turnBy, tiltTo, show, plan, wanted, tick, uploadSome, loaded, column, rowOf, stepCount,
+import { state, S, STEP, L, gpu, NAMES, SPLAT, isField, drawField, drawLayer, canLight, nextLight, hasSun, setSun, photoSun, showPaper, prepareSun, LIGHTS, pace, has, seeThrough, canSeeThrough, turnBy, tiltTo, show, plan, wanted, tick, uploadSome, loaded, column, rowOf, stepCount,
   spec, otherFlower, drawGrid, turnTo, readyPictures, liveMatrix, sortSplats, lensDistance, resume, mark, ground } from "./app.js";
 import { M4 } from "./gpu.js";
 
@@ -63,7 +63,9 @@ const PANEL = [
   { t: "Exit VR", act: () => xr.session.end() },
 ];
 const side = () => NAMES.map((t, i) => ({ t, act: () => show(i), on: () => wanted().layer === i }))
-  .concat({ t: "Transparent", act: () => seeThrough(!state.through), on: () => state.through, dim: () => !canSeeThrough() }, ...(spec.grid ? [{ t: () => LIGHTS[state.light].t, act: () => nextLight(), dim: () => !canLight() }] : []));
+  .concat({ t: "Transparent", act: () => seeThrough(!state.through), on: () => state.through, dim: () => !canSeeThrough() }, ...(spec.grid ? [{ t: () => LIGHTS[state.light].t, act: () => nextLight(), dim: () => !canLight() },
+    { t: "Sun in hand", act: () => { xr.torch = !xr.torch; }, on: () => xr.torch && hasSun(), dim: () => !hasSun() }, { t: "Photo sun", act: photoSun, dim: () => !hasSun() },
+    { t: "Paper", act: () => showPaper(!state.paper), on: () => state.paper && hasSun(), dim: () => !hasSun() }] : []));
 const pages = () => links().map(([t, url]) => ({ t, act: () => { location.href = url; } }));
 const nextLayer = d => show((wanted().layer + d + NAMES.length) % NAMES.length);
 const size = f => { xr.scale = Math.max(MIN, Math.min(MAX, f)); };
@@ -117,7 +119,7 @@ function quads() {
     handle: { c: V.add(panel, V.mul(pv, ph / 2 + 0.02)), u: r, v: pv, w: 0.18, h: 0.028, tex: xr.grey },
     pages: { c: V.sub(panel, V.mul(r, 0.15 + 0.015 + 0.055)), u: r, v: pv, w: 0.11, h: ph, board: xr.pages },
     label: { c: V.add(photo, [0, -h / 2 - 0.06 - (state.live ? 0.13 * xr.scale : 0), 0]), u: r, v: up, w: 0.8, h: 0.06, tex: xr.labelTex },
-    side: { c: V.add(photo, V.mul(r, w * spec.wide / 2 + 0.03 + 0.15)), u: r, v: up, w: 0.3, h: (xr.side.items.length > 7 ? 0.072 : 0.0875) * xr.side.items.length, board: xr.side },
+    side: { c: V.add(photo, V.mul(r, w * spec.wide / 2 + 0.03 + 0.15)), u: r, v: up, w: 0.3, h: (xr.side.items.length > 10 ? 0.058 : xr.side.items.length > 7 ? 0.072 : 0.0875) * xr.side.items.length, board: xr.side },
   };
   for (const b of [q.panel, q.pages, q.side]) b.tex = b.board.tex;
   return [q.panel, q.handle, q.pages, q.label, q.side];
@@ -195,7 +197,10 @@ function input(frame, dt) {
     if (Math.abs(gap - xr.pull.gap) > 0.03) size(xr.pull.scale * gap / xr.pull.gap);
   } else {
     xr.pull = null;
-    if (held.length === 1) {             // one hand: turn and tilt
+    if (held.length === 1 && xr.torch && hasSun(state.layer)) {                // the sun shines from where the hand is, from three times as far off to every side
+      const o = V.sub(held[0][1], xr.place.photo), { r, up, f } = xr.place;
+      setSun([V.dot(o, r) * 3, -V.dot(o, up) * 3, V.dot(o, f)]);
+    } else if (held.length === 1) {      // one hand: turn and tilt
       const [d, p] = held[0];
       if (!d.start) Object.assign(d, { start: p, angle: state.angle, elev: state.elev });
       const m = V.sub(p, d.start);
@@ -235,6 +240,7 @@ function vrFrame(now, frame) {
   if (now - xr.second > 1000) { xr.fps = Math.round(xr.count * 1000 / (now - xr.second)); xr.second = now; xr.count = 0; }
   xr.count++;
   uploadSome(2);
+  if (state.live) prepareSun();
   gl.bindFramebuffer(gl.FRAMEBUFFER, out.framebuffer);
   gl.enable(gl.DEPTH_TEST); gl.clearColor(...ground()); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
   if (!pose) return;
@@ -281,7 +287,7 @@ async function enter(button, scale) {
   const session = await navigator.xr.requestSession("immersive-vr", { optionalFeatures: ["local-floor", "hand-tracking"] }), gl = gpu.gl;
   await gl.makeXRCompatible();
   xr = window.app.xr = { session, space: null, place: null, q: null, wait: 0, now: false, scale: 1, spin: false, hover: null, pressed: 0,
-    swap: true, head: 2, depth: 3 * STEP, reach: 0.6, headAngle: 0, headElev: 0,         // eyes swapped, head tracking reversed: as the other viewers start
+    swap: true, torch: false, head: 2, depth: 3 * STEP, reach: 0.6, headAngle: 0, headElev: 0,         // eyes swapped, head tracking reversed: as the other viewers start
     drags: new Map(), moves: new Map(), pokes: new Map(), down: new Map(), pull: null, dots: [], cursors: [], fps: 0, second: 0, count: 0, frames: 0,
     panel: new Board(PANEL, 4, 250, 118), side: new Board(side(), 1, 400, 116), pages: new Board(pages(), 1, 330, 95),
     labelCanvas: Object.assign(document.createElement("canvas"), { width: 1280, height: 96 }), labelTex: null, caption: "",
@@ -298,7 +304,7 @@ async function enter(button, scale) {
   session.addEventListener("squeezestart", e => grab(e.inputSource)); session.addEventListener("squeezeend", release);
   session.addEventListener("end", () => { xr = window.app.xr = null; button.textContent = "Enter VR"; resume(); mark(); });
   button.textContent = "Exit VR";
-  state.xr = xr;
+  state.xr = xr; state.paper = false;   // a flower in the room; the sheet is a button away
   tiltTo(state.elev);                     // the page lets the flower turn right over, the headset does not
   session.requestAnimationFrame(vrFrame);
 }

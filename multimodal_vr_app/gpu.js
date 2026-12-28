@@ -23,12 +23,12 @@ export function specimenMatrix(rig, spinDeg, elevDeg) {
   return new Float32Array([...R[0], 0, ...R[1], 0, ...R[2], 0, rig.axis_x, 0, 1 / Math.tan(rig.fov_deg * RAD / 2), 1]);
 }
 
-const SRGB = `vec3 srgb(vec3 x){ x=clamp(x,0.,1.); return mix(12.92*x, 1.055*pow(max(x,1e-6),vec3(1./2.4))-0.055, step(0.0031308,x)); }
+export const SRGB = `vec3 srgb(vec3 x){ x=clamp(x,0.,1.); return mix(12.92*x, 1.055*pow(max(x,1e-6),vec3(1./2.4))-0.055, step(0.0031308,x)); }
   vec3 linear(vec3 x){ return mix(x/12.92, pow((x+0.055)/1.055,vec3(2.4)), step(0.04045,x)); }`;
 
 const FIELD = `float colourful(vec3 c){ return clamp((max(c.r,c.g)-c.b)*255./45.-55./45.,0.,1.); }
   uniform mediump sampler2DArray lamps; uniform float lamp; vec3 even(vec3 c, vec2 p){ return (c+4./255.)*exp2(2.-4.*texture(lamps,vec3(clamp(p,0.,1.),lamp)).rgb)-4./255.; }`;       // as in light_field/planar_geometry.py
-const SHADERS = {
+export const SHADERS = {
   // ---- flat things: panels, labels, dots
   flat: [`in vec3 p; in vec2 t; uniform mat4 VP; out vec2 uv; void main(){ uv=t; gl_Position=VP*vec4(p,1.); }`,
     `in vec2 uv; uniform sampler2D tex; out vec4 o; void main(){ o=texture(tex,uv); }`],

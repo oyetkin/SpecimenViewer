@@ -38,6 +38,7 @@ Layers 1 and 5 come from photographs alone. Layers 2 to 4 come from the fitted m
 | 6 [Clean model](../relighting/yellow_flower/) | None | The Blender model with the sun and its shadows taken out of the paint, in soft light |
 | 7 [Clean splat](../relighting/yellow_flower/) | None | A Gaussian splat with the same paint, 59,000 splats, **lit in the app** |
 | 8 [Clean light field](../relighting/yellow_flower/) | The 288 photographs, repainted without sun and shadows | The same, looked up through the height of the flower |
+| 9 [Sunlit model](../relighting/yellow_flower/#under-a-sun-that-moves) | None | The model with fine relief and a new receptacle, under a **sun you can move**, casting real shadows |
 
 The original scan was performed by Bünyamin Emre Efe.
 
@@ -49,6 +50,12 @@ The clean model is shown about 1.8 times brighter than it was baked, a little mo
 
 **The lamp of layer 7** stands in the room while the flower turns under it. *Soft light*, *Lamp left*, *Lamp right*, *Lamp behind* and *No light* follow each other with the button under the layer names, or G on a keyboard.
 A worker works out the light and shadow of every splat each time the flower has turned by about a degree, so the shadows can come a moment late. Layers 6 to 8 load after everything else (about 10 MB, and 20 MB for the pictures of layer 8).
+
+**The sun of layer 9** starts where it stood during the scan. On the page, drag the yellow dot on the dial: its middle is your side of the flower, its rim lies behind the flower. In the headset press *Sun in hand*,
+then hold the trigger or pinch: the light comes from where your hand is. *Photo sun* puts it back. The sun stands still in the room while the flower turns. Shadows are worked out in every frame (a 2048 × 2048 shadow map, 220,000 triangles).
+*Paper* shows the sheet and the shadow on it.
+
+![The same flower under four suns](../relighting/yellow_flower/images/moving_sun.jpg)
 
 This flower did not turn, the camera moved over it, so two things work differently:
 
@@ -90,7 +97,7 @@ settings, because each eye simply looks at an object in the room. The caption sh
 
 On a phone, the arrow at the top hides and shows the buttons.
 
-On a computer: drag, arrow keys, wheel to zoom, 1 to 8 for the layer, L for live or pictures, T for transparent, G for the lamp of the clean splat.
+On a computer: drag, arrow keys, wheel to zoom, 1 to 9 for the layer, L for live or pictures, T for transparent, G for the lamp of the clean splat.
 The live flower can be tilted without limit there, right over the top and from below. In VR it stops at 15° below and 90° above.
 
 **Transparent** (off at the start) is for the live wireframe and point cloud: what a surface would hide shows through, fainter.
