@@ -58,7 +58,7 @@ The script prepares the computer by itself and skips all this from the second ru
 
 You do not need to install Blender to make a model, because it comes as a Python package. You need it only to open the `.blend`
 (Blender 5.3 or newer), and the viewer below works without it. No graphics card is needed. On a 4-core machine the first setup took 3 minutes on Linux.
-To remove everything, delete the folder.
+Deleting the folder removes everything (and `~/.pyenv`, if the script put it there).
 
 ## What you get
 
@@ -178,7 +178,7 @@ Higher is better, and 3 dB means half the squared error. The identifications are
 
 ## Without a key
 
-With no key (or `--no_claude`) you get one closed mesh, carved from the outlines and painted from the photographs. It takes about a minute.
+With no key (or `--no_claude`) you get one closed mesh, carved from the outlines and painted from the photographs. It takes one to two minutes.
 
 ![No key: photographs above, mesh below](images/no_key.jpg)
 
