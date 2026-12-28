@@ -9,6 +9,7 @@ exclude:
   - examples/360_scan_white_flower
   - examples/360_scan_flower_bud
   - examples/360_scan_led
+  - examples/360_render_purple_flower
   - examples/2018_heart
   - examples/raster_scan_yellow_flower
   - yellow_flower/yellow_flower.blend
@@ -18,3 +19,5 @@ exclude:
   - light_field/demo/purple_flower_lightfield.html
   - polyjet_print/files
   - blender_model_creator/examples
+  - sdf_mesh/results/purple_flower/mesh.ply
+  - sdf_mesh/results/purple_flower/mesh_cropped.ply
