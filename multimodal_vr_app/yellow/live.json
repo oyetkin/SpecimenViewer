@@ -4,79 +4,79 @@
    "at": 0,
    "type": "float32",
    "shape": [
-    26599,
+    27989,
     3
    ]
   },
   "points_normal": {
-   "at": 319188,
+   "at": 335868,
    "type": "int8",
    "shape": [
-    26599,
+    27989,
     4
    ]
   },
   "points_colour": {
-   "at": 425584,
+   "at": 447824,
    "type": "uint8",
    "shape": [
-    26599,
+    27989,
     2,
     4
    ]
   },
   "lines": {
-   "at": 638376,
+   "at": 671736,
    "type": "float32",
    "shape": [
-    62262,
+    67532,
     6
    ]
   },
   "lines_colour": {
-   "at": 2132664,
+   "at": 2292504,
    "type": "uint8",
    "shape": [
-    62262,
+    67532,
     4
    ]
   },
   "position": {
-   "at": 2381712,
+   "at": 2562632,
    "type": "float32",
    "shape": [
-    125229,
+    154875,
     3
    ]
   },
   "uv": {
-   "at": 3884460,
+   "at": 4421132,
    "type": "uint16",
    "shape": [
-    125229,
+    154875,
     4
    ]
   },
   "triangles": {
-   "at": 4886292,
+   "at": 5660132,
    "type": "uint32",
    "shape": [
-    230328,
+    287660,
     3
    ]
   },
   "light": {
-   "at": 7650228,
+   "at": 9112052,
    "type": "uint8",
    "shape": [
     2,
     1,
-    125229,
+    154875,
     3
    ]
   }
  },
- "light_top": 1.6678730249404907,
+ "light_top": 1.710602045059204,
  "angles": 1,
  "rig": {
   "elev_deg": 0,
@@ -84,5 +84,6 @@
   "axis_x": 0,
   "fov_deg": 43.66408965971421
  },
- "flower_indices": 690822
+ "flower_indices": 862818,
+ "ground_z": 0.22624584948123797
 }

@@ -89,6 +89,8 @@ def petal_grid(fr, s, p, mu=170, mv=81, relief=None):
     h[k:] = h[k:] * (1 - mixin) + on * mixin
     base = np.clip(1 - u[:, None] / 0.26, 0, 1) ** 1.3                 # the florets stand about a millimetre above the petals
     h = h * (1 - base) + np.minimum(h, 0.082) * base
+    root = np.clip(1 - u[:, None] / 0.16, 0, 1) ** 1.2                 # and all of them leave the head just above the bracts
+    h = h * (1 - root) + 0.0805 * root
     return fr(px.reshape(-1, 2), h.ravel()).reshape(mu, mv, 3), px, u, v
 
 
@@ -105,13 +107,13 @@ def rooted(P, n=8, r_in=3.0, z_in=None):
     return np.concatenate([np.array(rows), P], 0), n
 
 
-def grid_mesh(name, P, uv=None, thick=None):
+def grid_mesh(name, P, uv=None, out=(0, 0, 1)):
     mu, mv = P.shape[:2]
     a, b = [q.ravel() for q in np.meshgrid(np.arange(mu - 1), np.arange(mv - 1), indexing="ij")]
     quads = np.stack([a * mv + b, a * mv + b + 1, (a + 1) * mv + b + 1, (a + 1) * mv + b], 1)
     q = P.reshape(-1, 3)
     n = np.cross(q[quads[:, 1]] - q[quads[:, 0]], q[quads[:, 3]] - q[quads[:, 0]])
-    if n[:, 2].mean() < 0:                                      # upper side out
+    if (n @ np.asarray(out, float)).mean() < 0:                 # this side out: the upper one if nothing else is said
         quads = quads[:, ::-1]
     me = bpy.data.meshes.new(name)
     me.from_pydata(q.tolist(), [], quads.tolist())
@@ -176,6 +178,40 @@ def leafy(name, color, trans=0.4, rough=0.45, spec=0.35, image=None, trans_tint=
     L.new(tr.outputs[0], ms.inputs[2])
     L.new(ms.outputs[0], N["Material Output"].inputs["Surface"])
     return m
+
+
+def under_petal(paint, rng):
+    """The lower side of a petal, never photographed: the paint of the upper side, a little duller and greener towards the
+    base, with the fine parallel veins that such petals show from below (reference/)."""
+    h, w = paint.shape[:2]
+    u, v = np.linspace(0, 1, h)[:, None], np.linspace(-1, 1, w)[None]
+    c = linear(paint.astype(np.float32) / 255 if paint.dtype == np.uint8 else paint)
+    lines = np.zeros((h, w))
+    for q, d in ((-0.62, 0.7), (-0.32, 1.0), (0.0, 0.8), (0.31, 1.0), (0.63, 0.7), (-0.47, 0.35), (0.16, 0.35), (-0.15, 0.35), (0.48, 0.35), (0.82, 0.4), (-0.81, 0.4)):
+        q = q + 0.02 * np.sin(u * rng.uniform(4, 9) + rng.uniform(0, 6))
+        lines += d * np.exp(-((v - q) / 0.022) ** 2) * np.interp(u, [0, 0.06, 0.8, 0.97], [0.5, 1, 0.8, 0])
+    soft = 1 - 0.30 * np.clip(lines, 0, 1) + 0.03 * cloud(rng, (h, w), (14, 1.2))
+    c = c * soft[..., None] * [0.90, 0.88, 1.0]
+    green = 0.45 * np.clip(1 - u / 0.22, 0, 1) ** 1.5 * np.ones((1, w))
+    return srgb(blend(c, [0.42, 0.44, 0.03], green))
+
+
+def two_sided(m, image):
+    """Give a petal's material another picture for the lower side. The node "Turned" is set to 1 while the mesh is turned over (baking)."""
+    N, L = m.node_tree.nodes, m.node_tree.links
+    tx = next(n for n in N if n.type == "TEX_IMAGE")
+    uses = [q.to_socket for q in tx.outputs["Color"].links]
+    lo, geo, val, sub, ab, mx = (N.new(k) for k in ("ShaderNodeTexImage", "ShaderNodeNewGeometry", "ShaderNodeValue", "ShaderNodeMath", "ShaderNodeMath", "ShaderNodeMix"))
+    lo.image, lo.extension, lo.interpolation = image, "EXTEND", "Cubic"
+    val.name = "Turned"
+    val.outputs[0].default_value = 0
+    sub.operation, ab.operation = "SUBTRACT", "ABSOLUTE"
+    mx.data_type = "RGBA"
+    L.new(geo.outputs["Backfacing"], sub.inputs[0]); L.new(val.outputs[0], sub.inputs[1]); L.new(sub.outputs[0], ab.inputs[0]); L.new(ab.outputs[0], mx.inputs["Factor"])
+    cin = [i for i in mx.inputs if i.type == "RGBA"]
+    L.new(tx.outputs["Color"], cin[0]); L.new(lo.outputs["Color"], cin[1])
+    for q in uses:
+        L.new([o for o in mx.outputs if o.type == "RGBA"][0], q)
 
 
 def link(coll, me, mat=None, parent=None):
@@ -297,39 +333,130 @@ def disc_florets(coll, fr, rng, colors=None):
     return top
 
 
-# ---- never photographed: green cup, bracts, stem
+# ---- never photographed: cup of joined bracts, stem. Built after the photographs in reference/
+BRACTS = 13
+
+
+def toned(name, trans, rough, spec, bump, scale):
+    """Leafy material that takes its colour from the mesh (attribute "Tone")."""
+    m = leafy(name, (0.4, 0.48, 0.16), trans, rough, spec, trans_tint=(0.95, 1.0, 0.35), bump=bump, bump_scale=scale)
+    N, L = m.node_tree.nodes, m.node_tree.links
+    at = N.new("ShaderNodeAttribute")
+    at.attribute_name = "Tone"
+    L.new(at.outputs["Color"], N["Principled BSDF"].inputs["Base Color"])
+    tr = next(n for n in N if n.type == "BSDF_TRANSLUCENT")
+    L.new(at.outputs["Color"], tr.inputs["Color"])
+    return m
+
+
+def tone(me, c):
+    at = me.color_attributes.new("Tone", "FLOAT_COLOR", "POINT")
+    at.data.foreach_set("color", np.concatenate([np.clip(c, 0, 1).reshape(-1, 3), np.ones((c.size // 3, 1))], 1).ravel().astype(np.float32))
+    return me
+
+
+def blend(a, b, k):
+    return np.asarray(a) * (1 - k[..., None]) + np.asarray(b) * k[..., None]
+
+
+def cloud(rng, shape, cell):
+    """Soft random field, about -1 to 1."""
+    from scipy.ndimage import gaussian_filter
+    q = gaussian_filter(rng.normal(size=shape), cell)
+    return q / (2 * q.std() + 1e-9)
+
+
 def underside(coll, z_ray, rng):
-    green = leafy("Bract", (0.13, 0.22, 0.045), 0.18, 0.5, 0.35, trans_tint=(0.9, 1, 0.4), bump=0.25, bump_scale=5)
-    pale = leafy("Stem", (0.20, 0.27, 0.08), 0.1, 0.5, 0.35, trans_tint=(0.9, 1, 0.4), bump=0.3, bump_scale=4)
+    skin = toned("Bract", 0.22, 0.62, 0.22, 0.35, 14)
+    bark = toned("Stem", 0.10, 0.58, 0.25, 0.35, 12)
     a = np.arange(48) / 48 * 2 * np.pi
-    zs = np.array([-0.2, 0.2, 0.8, 1.8, 3.0, 4.2, 5.0, 5.35]) + z_ray - 5.6
-    rs = np.array([1.1, 1.5, 2.2, 3.0, 3.7, 4.1, 4.3, 3.9])
-    zf, t = np.linspace(0, 1, 30), np.linspace(0, 1, 8)
-    r, z = np.interp(zf, t, rs), np.interp(zf, t, zs)
-    ribs = 1 + 0.02 * np.cos(13 * a)
-    link(coll, tube_mesh("Receptacle (assumed)", np.stack([r[:, None] * ribs * np.cos(a), r[:, None] * ribs * np.sin(a), np.repeat(z[:, None], 48, 1)], -1)), green)
     rt = np.linspace(1, 0.002, 12)                              # what shows between the florets: more floret
     top = np.stack([5.4 * rt[:, None] * np.cos(a), 5.4 * rt[:, None] * np.sin(a), np.repeat((z_ray - 0.1 + 0.9 * np.sqrt(1 - rt**2))[:, None], 48, 1)], -1)
     link(coll, tube_mesh("Receptacle top (assumed)", top), leafy("Under the florets", (0.80, 0.40, 0.01), 0.3, 0.6, 0.1))
-    for k in range(13):                                         # one row of bracts, joined at the foot as in Euryops
-        c = (k + rng.uniform(-0.03, 0.03)) / 13 * 2 * np.pi
-        s, w = np.linspace(0, 1, 18), np.linspace(-1, 1, 9)
-        long = rng.uniform(5.3, 6.1)
-        ang = np.interp(s, [0, 0.3, 0.8, 1], [0.95, 0.5, 0.12, 0.35])
-        out = 1.6 + np.r_[0, np.cumsum(np.sin(ang[1:]))] * long / 17
-        up = z_ray - 5.55 + np.r_[0, np.cumsum(np.cos(ang[1:]))] * long / 17
-        half = np.interp(s, [0, 0.25, 0.6, 0.85, 1], [0.42, 0.85, 1.05, 0.62, 0.03])
-        o = out[:, None] + 0.12 - 0.16 * w**2
-        P = np.stack([o * np.cos(c) - half[:, None] * w * np.sin(c), o * np.sin(c) + half[:, None] * w * np.cos(c), np.repeat(up[:, None], 9, 1)], -1)
-        ob = link(coll, grid_mesh(f"Bract {k + 1:02d} (assumed)", P), green)
-        ob.modifiers.new("Thickness", "SOLIDIFY").thickness = 0.12
-    n = 24
-    zf = np.linspace(0, 1, n)
-    z = z_ray - 5.4 - zf * (z_ray - 5.4 + 0.3)
-    r = 1.15 + 0.25 * np.exp(-zf * 9)
-    a = np.arange(28) / 28 * 2 * np.pi
-    P = np.stack([r[:, None] * (1 + 0.03 * np.cos(7 * a)) * np.cos(a) + 0.25 * np.sin(zf * 2)[:, None], r[:, None] * (1 + 0.03 * np.cos(7 * a)) * np.sin(a), np.repeat(z[:, None], 28, 1)], -1)
-    link(coll, tube_mesh("Stem (assumed)", P[::-1]), pale)
+    zf = np.linspace(0, 1, 14)                                  # the inside of the cup, closed so that no light leaks through
+    r, z = np.interp(zf, [0, 0.35, 1], [1.3, 3.8, 4.9]), np.interp(zf, [0, 0.35, 1], [-4.7, -3.7, -1.7]) + z_ray
+    inner = tube_mesh("Receptacle (assumed)", np.stack([r[:, None] * np.cos(a), r[:, None] * np.sin(a), np.repeat(z[:, None], 48, 1)], -1))
+    link(coll, tone(inner, np.tile([0.36, 0.42, 0.12], (14 * 48, 1))), skin)
+
+    # Bracts: joined for the lower two thirds, free pointed tips. s runs from the stem to the tip, w across.
+    ns, nw = 72, 27
+    s, w = np.linspace(0, 1, ns), np.linspace(-1, 1, nw)
+    knots = [0, 0.05, 0.13, 0.27, 0.42, 0.58, 0.74, 0.88, 1]
+    from scipy.interpolate import PchipInterpolator
+    R0, Z0 = PchipInterpolator(knots, [1.18, 1.75, 2.75, 4.05, 4.85, 5.25, 5.45, 5.65, 5.95]), PchipInterpolator(knots, [-5.25, -5.22, -5.0, -4.3, -3.35, -2.45, -1.75, -1.25, -0.85])
+    dn = np.stack([np.gradient(Z0(s), s), -np.gradient(R0(s), s)], 1)
+    dn /= np.linalg.norm(dn, axis=1, keepdims=True)             # outward normal of the profile (radius, height)
+    down = []
+    for k in range(BRACTS):
+        c = (k + 0.5) / BRACTS * 2 * np.pi
+        free = np.clip((s - 0.60) / 0.40, 0, 1)
+        long, flare, twist = rng.uniform(-0.45, 0.25), rng.uniform(-0.15, 0.55), rng.normal(0, 0.05)
+        full = np.pi / BRACTS
+        half = full * np.where(free > 0, (1 - free ** rng.uniform(1.15, 1.5)) * 0.99 + 0.012, 1.0)
+        th = c + half[:, None] * w + (twist * free**2)[:, None]
+        rr, zz = R0(s) + flare * free**2, z_ray + Z0(s) + (long + 0.1 * flare) * free
+        rib = np.exp(-(w / 0.17) ** 2) * np.interp(s, [0, 0.1, 0.35, 0.8, 1], [0, 0.10, 0.20, 0.13, 0.02])[:, None]
+        side = sum(np.exp(-((np.abs(w) - q) / 0.07) ** 2) for q in (0.42, 0.68)) * np.interp(s, [0.1, 0.3, 0.8, 1], [0, 0.035, 0.03, 0])[:, None]
+        belly = 0.09 * (1 - w**2) * np.interp(s, [0, 0.2, 0.6, 1], [0.1, 1, 1, 0.2])[:, None]
+        seam = -0.08 * np.exp(-((1 - np.abs(w)) / 0.09) ** 2) * np.interp(s, [0, 0.1, 0.6, 0.66], [0.2, 1, 1, 0])[:, None]
+        wave = 0.05 * cloud(rng, (ns, nw), 5) * np.minimum(1, (1 - np.abs(w)) * 4)
+        out = rib + side + belly + seam + wave
+        rr2, zz2 = rr[:, None] + out * dn[:, :1], zz[:, None] + out * dn[:, 1:]
+        P = np.stack([rr2 * np.cos(th), rr2 * np.sin(th), zz2], -1)
+        # colour: pale yellow-green, paler ribs, darker seams, thin light margins, dark points, a few gland specks
+        g = np.tile([0.30, 0.37, 0.065], (ns, nw, 1)) * (1 + 0.12 * cloud(rng, (ns, nw), 3))[..., None] * rng.uniform(0.92, 1.08)
+        g = blend(g, [0.47, 0.49, 0.14], np.clip(rib / 0.2, 0, 1) * 0.75)
+        g = blend(g, [0.44, 0.49, 0.18], np.clip(side / 0.035, 0, 1) * 0.35)
+        g = blend(g, [0.18, 0.25, 0.035], np.clip(-seam / 0.08, 0, 1) * 0.65)
+        g = blend(g, [0.50, 0.53, 0.22], np.clip(1 - s / 0.16, 0, 1)[:, None] * np.ones(nw) * 0.6)
+        g = blend(g, [0.55, 0.56, 0.30], np.clip((np.abs(w) - 0.80) / 0.2, 0, 1)[None] * (free > 0.05)[:, None] * 0.6)
+        g = blend(g, [0.60, 0.62, 0.50], np.clip(0.10 + 0.22 * cloud(rng, (ns, nw), 2), 0, 0.4) * np.interp(s, [0, 0.5, 1], [1, 0.8, 0.4])[:, None])     # white down
+        speck = np.zeros((ns, nw))
+        for _ in range(rng.integers(3, 9)):
+            i, j = rng.integers(ns // 4, ns - 6), rng.integers(3, nw - 3)
+            speck[i, j] = rng.uniform(0.4, 0.8)
+        g = blend(g, [0.07, 0.06, 0.02], speck)
+        g = blend(g, [0.085, 0.05, 0.022], np.clip((s - rng.uniform(0.93, 0.96)) / 0.03, 0, 1)[:, None] * np.ones(nw) * 0.9)
+        ob = link(coll, tone(grid_mesh(f"Bract {k + 1:02d} (assumed)", P, out=np.array([np.cos(c), np.sin(c), -0.8])), g), skin)
+        sol = ob.modifiers.new("Thickness", "SOLIDIFY")
+        sol.thickness, sol.offset = 0.10, -1
+        down.append(P[6:-8].reshape(-1, 3))
+
+    # Stem: ribbed, a little bent, widening into the cup. It goes on below the paper, so that the flower can be seen from below.
+    n, m = 110, 72
+    zf, a = np.linspace(0, 1, n), np.arange(m) / m * 2 * np.pi
+    z = z_ray - 5.05 - zf * 30
+    r = 0.80 + 0.62 * np.exp(-zf / 0.022) + 0.10 * np.exp(-zf / 0.12)
+    phase = 0.5 * np.sin(zf * 3)
+    ribs = 0.075 * np.abs(np.cos(3.5 * (a[None] + phase[:, None]))) ** 1.6 + 0.012 * cloud(rng, (n, m), 3)
+    P = np.stack([(r[:, None] * (0.95 + ribs)) * np.cos(a) + (1.9 * zf**1.7)[:, None], (r[:, None] * (0.95 + ribs)) * np.sin(a) - (0.8 * zf**2)[:, None], np.repeat(z[:, None], m, 1)], -1)
+    g = np.tile([0.23, 0.32, 0.05], (n, m, 1)) * (1 + 0.10 * cloud(rng, (n, m), 4))[..., None]
+    g = blend(g, [0.42, 0.48, 0.17], np.clip((ribs - 0.03) / 0.045, 0, 1) * 0.6)
+    g = blend(g, [0.50, 0.54, 0.24], np.exp(-zf / 0.03)[:, None] * np.ones(m) * 0.8)
+    g = blend(g, [0.58, 0.61, 0.50], np.clip(0.10 + 0.2 * cloud(rng, (n, m), 2), 0, 0.4))
+    link(coll, tone(tube_mesh("Stem (assumed)", P[::-1]), g[::-1]), bark)
+    down.append(P[4:].reshape(-1, 3) + np.random.default_rng(1).normal(0, 0.02, (P[4:].size // 3, 3)))
+    fluff(coll, down, z_ray, rng)
+
+
+def fluff(coll, places, z_ray, rng, per_part=520):
+    """The short white hairs of E. pectinatus on cup and stem."""
+    cu = bpy.data.curves.new("Down (assumed)", "CURVE")
+    cu.dimensions, cu.bevel_depth, cu.bevel_resolution = "3D", 0.007, 0
+    for q in places:
+        own = q.mean(0) if q is places[-1] else np.array([0, 0, z_ray - 1.5])
+        for p in q[rng.integers(0, len(q), per_part * (4 if q is places[-1] else 1))]:
+            o = p - (np.array([p[0] * 0 + 1.9 * np.clip((z_ray - 5.05 - p[2]) / 30, 0, 1) ** 1.7, 0, p[2]]) if q is places[-1] else own)
+            o = o / np.linalg.norm(o) + rng.normal(0, 0.55, 3)
+            o /= np.linalg.norm(o)
+            long, sag = rng.uniform(0.12, 0.42), rng.normal(0, 0.10, 3)
+            sp = cu.splines.new("POLY")
+            sp.points.add(2)
+            for i, k in enumerate((0, 0.5, 1)):
+                x = p + o * long * k + sag * k**2
+                sp.points[i].co = (*x, 1)
+                sp.points[i].radius = 1 - 0.7 * k
+    link(coll, bpy.data.objects.new("Down (assumed)", cu), leafy("Down", (0.80, 0.80, 0.72), 0.5, 0.6, 0.3, trans_tint=(1, 1, 0.95)))
 
 
 # ---- surroundings
@@ -437,6 +564,8 @@ def build(light=None, paint=None, relief=None, seed=5):
         uv = np.stack(np.broadcast_arrays(v[None], 1 - uu[:, None]), -1)
         im = image_from(f"Petal {p}", paint[p]) if p in paint else None
         mat = leafy(f"Petal {p}", (0.89, 0.66, 0.004), 0.36, 0.55, 0.15, image=im, trans_tint=paint.get("tint", TINT))
+        if im:
+            two_sided(mat, image_from(f"Petal {p} below (assumed)", (under_petal(np.asarray(paint[p]), np.random.default_rng(int(p))) * 255).round().astype(np.uint8)))
         mat.node_tree.nodes["Principled BSDF"].inputs["Specular Tint"].default_value = (1.0, 0.8, 0.05, 1)   # the phone shows no white sheen
         ob = link(G["Petals"], grid_mesh(f"Petal {p}", P, uv), mat)
     top = disc_florets(G["Disc florets"], fr, rng, paint.get("florets"))

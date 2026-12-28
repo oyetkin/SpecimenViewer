@@ -20,7 +20,7 @@ import tempfile
 from concurrent.futures import ProcessPoolExecutor
 
 import numpy as np
-from PIL import Image
+from PIL import Image, ImageOps
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 APP = os.path.dirname(HERE)
@@ -63,19 +63,39 @@ def set_uv(me, uv):
     me.uv_layers.active = lay
 
 
-def bake(objects, target, samples, size=None):
-    """Finished colour of both sides (linear). Pictures [h, w, 3] or one value per vertex: {name: [upper, lower]}."""
+def light_below(sc, on, ground):
+    """Nothing below the petals was photographed, and under the paper it would be almost black: for these parts the paper is
+    taken away and a soft light added from below."""
+    import bpy
+    from mathutils import Vector
+    if on:
+        li = bpy.data.lights.new("Below", "SUN")
+        li.energy, li.angle, li.color = 1.0 * bpy.data.lights["Sun"].energy, math.radians(80), (1, 1, 1)
+        ob = bpy.data.objects.new("Below", li)
+        sc.collection.objects.link(ob)
+        ob.rotation_euler = Vector((0.45, -0.5, -0.85)).to_track_quat("Z", "Y").to_euler()
+    else:
+        bpy.data.objects.remove(bpy.data.objects["Below"])
+    for o in ground:
+        o.hide_render = on
+
+
+def bake(objects, target, samples, size=None, sides=(0, 1)):
+    """Finished colour of the given sides (linear). Pictures [h, w, 3] or one value per vertex: {name: [upper, lower]}."""
     import bpy
     sc = bpy.context.scene
     sc.cycles.samples, sc.cycles.use_denoising = samples, False
     sc.render.bake.target, sc.render.bake.margin = target, 6
     out = {o.name: [] for o in objects}
-    for side in (0, 1):
+    for side in sides:
         for o in objects:
             if side:
                 o.data.flip_normals()
+                for n in o.data.materials[0].node_tree.nodes:
+                    if n.name == "Turned":
+                        n.outputs[0].default_value = 1
             if target == "VERTEX_COLORS":
-                if not side:
+                if "light" not in o.data.color_attributes:
                     o.data.color_attributes.new("light", "FLOAT_COLOR", "POINT")
                 o.data.color_attributes.active_color = o.data.color_attributes["light"]
             else:
@@ -100,7 +120,8 @@ def bake(objects, target, samples, size=None):
                 out[o.name].append(a.reshape(im.size[1], im.size[0], 4)[..., :3])
         print(f"baked side {side} of {len(objects)} objects", flush=True)
     for o in objects:
-        o.data.flip_normals()
+        if 1 in sides:
+            o.data.flip_normals()
         o.select_set(False)
     return out
 
@@ -118,7 +139,7 @@ def edges_of(ob, v):
     """Which edges the wireframe shows: grid lines of petals and buds, the outlines of small parts."""
     e = np.array([q.vertices for q in ob.data.edges])
     kind = ob.name.split(" ")[0]
-    grid = {"Petal": (81, 16, 12), "Bud": (30, 6, 6), "Stem": (28, 7, 4), "Receptacle": (48, 6, 6), "Bract": (9, 4, 17)}.get(kind)
+    grid = {"Petal": (81, 16, 12), "Bud": (30, 6, 6), "Stem": (72, 12, 10), "Receptacle": (48, 6, 6), "Bract": (27, 13, 12)}.get(kind)
     if grid:                                                    # (vertices in a row, every how many columns, rows)
         n, ec, er = grid
         r, c = e // n, e % n
@@ -137,6 +158,7 @@ def live(a):
     import build_scene as B
     sc, fr = B.build(B.load_light(), B.load_paint(), B.load_relief())
     fov, s = units(fr)
+    bpy.data.objects["Down (assumed)"].hide_render = True       # hairs would only leave dark specks in colours kept per vertex
     ground = []
     x0, x1, y0, y1 = SHEET
     paper = bpy.data.objects["Paper"]
@@ -167,8 +189,14 @@ def live(a):
     print(f"{len(petals)} petals, {len(small)} small parts; others: {[o.name for o in sc.objects if o not in petals + small + ground]}")
     bpy.ops.object.select_all(action="DESELECT")
     size = lambda o: (1500, int(1500 * (y1 - y0) / (x1 - x0))) if o is paper else (900, 450) if o is block else (672, 160)
-    pics = bake(petals + ground, "IMAGE_TEXTURES", a.samples, size)
-    dots = bake(small, "VERTEX_COLORS", a.samples)
+    green = [o for o in small if o.name.startswith(("Bract", "Stem", "Receptacle ("))]
+    pics = bake(petals + ground, "IMAGE_TEXTURES", a.samples, size, (0,))
+    dots = bake([o for o in small if o not in green], "VERTEX_COLORS", a.samples)
+    light_below(sc, True, ground)
+    for name, q in bake(petals, "IMAGE_TEXTURES", a.samples, size, (1,)).items():
+        pics[name] += q
+    dots |= bake(green, "VERTEX_COLORS", a.samples)
+    light_below(sc, False, ground)
 
     # one sheet with all the baked pictures; a white spot for the parts coloured per vertex
     sheet, x, y, row, place = np.ones((2 * ATLAS, ATLAS, 3), np.float32), 16, 0, 16, {}
@@ -269,7 +297,7 @@ def live(a):
         f.write(gzip.compress(b"".join(blob), 9, mtime=0))
     rig = dict(elev_deg=0, tilt_deg=0, axis_x=0, fov_deg=fov)
     with open(os.path.join(OUT, "live.json"), "w") as f:
-        json.dump(dict(arrays=table, light_top=top, angles=1, rig=rig, flower_indices=int(flower)), f, indent=1)
+        json.dump(dict(arrays=table, light_top=top, angles=1, rig=rig, flower_indices=int(flower), ground_z=float(PIVOT[2] * s)), f, indent=1)
     print(f"{base:,} vertices, {sum(map(len, tri)):,} triangles, {len(P):,} points, {sum(map(len, lines)):,} lines, sheet {ATLAS}x{H}, brightest {top:.2f}")
 
 
@@ -278,7 +306,7 @@ def pack(job):
     basisu, files, dst, how = job
     with tempfile.TemporaryDirectory() as tmp:
         for i, f in enumerate(files):
-            Image.open(f).convert("RGB").save(os.path.join(tmp, f"p{i:03d}.png"), compress_level=1)
+            ImageOps.exif_transpose(Image.open(f)).convert("RGB").save(os.path.join(tmp, f"p{i:03d}.png"), compress_level=1)
         subprocess.run([basisu, "-ktx2", "-tex_type", "2darray", *how.split(), "-no_multithreading", "-multifile_printf", os.path.join(tmp, "p%03u.png"),
                         "-multifile_num", str(len(files)), "-multifile_first", "0", "-output_file", dst], check=True, stdout=subprocess.DEVNULL)
     return dst, os.path.getsize(dst)
@@ -322,7 +350,7 @@ def pictures(a):
     v = [float(np.mean([q["v"] for q in g])) for g in grid]
     print("sideways", np.round(h, 2), "\nup", np.round(v, 2))
     layers = []
-    for name, folder, ext, block, how in (("scan", SCAN, ".jpg", 6, "-ldr_6x6i -effort 4"), ("render", a.renders, ".png", 8, "-ldr_8x8i -effort 2 -quality 80")):
+    for name, folder, ext, block, how in (("scan", SCAN, ".jpg", 8, "-ldr_8x8i -effort 2 -quality 80"), ("render", a.renders, ".png", 8, "-ldr_8x8i -effort 2 -quality 80")):
         rows = [f"{name}_{k:02d}.ktx2" for k in range(17)]
         jobs = [(a.basisu, [os.path.join(folder, n + ext) for n in use[k]], os.path.join(OUT, rows[k]), how) for k in range(17)]
         if a.basisu:

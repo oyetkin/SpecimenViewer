@@ -51,14 +51,14 @@ const SHADERS = {
     void main(){ vec2 f=uv*vec2(size)-0.5; ivec2 i=ivec2(floor(f)); f-=vec2(i);
       o=vec4(mix(mix(px(i),px(i+ivec2(1,0)),f.x), mix(px(i+ivec2(0,1)),px(i+ivec2(1,1)),f.x), f.y),1.); }`],
   // ---- the mesh: paint per pixel, light per vertex and side, between two baked turntable angles
-  mesh: [`in vec3 pos; in vec4 uvs; uniform mat4 VPM; out float low; uniform highp sampler2DArray light; uniform vec3 turn; uniform float top;
+  mesh: [`in vec3 pos; in vec4 uvs; uniform mat4 VPM; out float low, deep; uniform highp sampler2DArray light; uniform vec3 turn; uniform float top;
     out vec4 uv; out vec3 outer, inner;
     vec3 at(int s){ ivec2 p=ivec2(gl_VertexID&1023, gl_VertexID>>10); int n=int(turn.z);
       vec3 a=texelFetch(light,ivec3(p,s*n+int(turn.x)),0).rgb, b=texelFetch(light,ivec3(p,s*n+(int(turn.x)+1)%n),0).rgb;
       return mix(a*a,b*b,turn.y)*top; }
-    void main(){ uv=uvs; outer=at(0); inner=at(1); low=pos.y; gl_Position=VPM*vec4(pos,1.); }`,
-    `in vec4 uv; in vec3 outer, inner; in float low; uniform float cut; uniform sampler2D paint; out vec4 o; ${SRGB}
-    void main(){ if(low>cut) discard; vec2 dx=dFdx(uv.xy), dy=dFdy(uv.xy);      // both sides share their scale: no jump in detail at the edge
+    void main(){ uv=uvs; outer=at(0); inner=at(1); low=pos.y; deep=pos.z; gl_Position=VPM*vec4(pos,1.); }`,
+    `in vec4 uv; in vec3 outer, inner; in float low, deep; uniform float cut, floor_; uniform sampler2D paint; out vec4 o; ${SRGB}
+    void main(){ if(low>cut||deep>floor_) discard; vec2 dx=dFdx(uv.xy), dy=dFdy(uv.xy);      // both sides share their scale: no jump in detail at the edge
       vec3 c=textureGrad(paint, gl_FrontFacing?uv.xy:uv.zw, dx, dy).rgb;
       o=vec4(srgb(c*(gl_FrontFacing?outer:inner)),1.); }`],
   // ---- fills the depth only, so that lines and points behind a surface are hidden
@@ -299,10 +299,11 @@ export class Gpu {
       gl.uniform1f(u.cut, cut); gl.uniformMatrix4fv(u.VPM, false, VPM); gl.uniform3f(u.turn, Math.floor(a) % n, a - Math.floor(a), n); gl.uniform1f(u.top, live.L.light_top);
       this.bind(0, gl.TEXTURE_2D, live.paint); gl.uniform1i(u.paint, 0);
       this.bind(1, gl.TEXTURE_2D_ARRAY, live.light); gl.uniform1i(u.light, 1);
-      gl.bindVertexArray(live.mesh); gl.drawElements(gl.TRIANGLES, live.flower, gl.UNSIGNED_INT, 0);
-      if (live.flower < live.triangles) {                                   // paper: only from above, so that the flower can be seen from below
-        gl.enable(gl.CULL_FACE); gl.drawElements(gl.TRIANGLES, live.triangles - live.flower, gl.UNSIGNED_INT, 4 * live.flower); gl.disable(gl.CULL_FACE);
-      }
+      // Paper and block are there only for an eye above them, so that the flower can be seen from below, and the made-up
+      // stem goes on below the paper only when the paper is gone.
+      const ground = live.flower < live.triangles && eye[2] < live.L.ground_z;
+      gl.uniform1f(u.floor_, ground ? live.L.ground_z + 0.001 : 1e9);
+      gl.bindVertexArray(live.mesh); gl.drawElements(gl.TRIANGLES, ground ? live.triangles : live.flower, gl.UNSIGNED_INT, 0);
       gl.bindVertexArray(null);
       return;
     }

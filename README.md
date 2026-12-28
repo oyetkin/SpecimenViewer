@@ -81,7 +81,7 @@ It also has a [yellow flower](https://oyetkin.github.io/SpecimenViewer/multimoda
 
 [![Photograph and render](yellow_flower/images/photo_vs_render.jpg)](yellow_flower/)
 
-*Left: photograph. Right: Blender render.*
+*Left: photograph. Right: Blender render. Original scan by Bünyamin Emre Efe.*
 
 The yellow flower was not on a turntable: a stepper rig took 288 photographs from straight above, through a window of about 2½ degrees.
 [`yellow_flower/`](yellow_flower/) turns them into a Blender scene, using the parallax and the shadows. The underside is made up.
@@ -100,3 +100,5 @@ The original concept comes from a student project at Izmir Science High School (
 > Yetkin, O., Akcin, E., Gokcan, H., Karaoglu, F., Savasan, B., Sendemir, A. Development of a Low Cost Open Source 3D Scanner and Viewer for Biological Specimens. IITEEC 2019 International Instructional Technologies in Engineering Education Conference, March 29, 2019, Ege University, Izmir, Turkey. [Full text (PDF)](docs/IITEEC2019_Yetkin_et_al.pdf)
 
 The microscopic scans were performed by another group of students in 2022 ([Cansu Yetkin](https://www.linkedin.com/in/cansu-yetkin-a60032339/), [Kerem Bozkaya](https://www.linkedin.com/in/kerem-bozkaya-6101a0418/), Bulut Bolcal, Caglar Balik) as an entry into the 2023 TEKNOFEST competition.
+
+The [yellow flower](examples/raster_scan_yellow_flower/) was scanned by Bünyamin Emre Efe.

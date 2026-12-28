@@ -3,6 +3,8 @@
 A yellow daisy, photographed from straight above by a stepper rig, rebuilt as a Blender scene. The turntable flowers
 were seen from all round; this one was seen from one side only, through a window of about 2½ degrees. The shadows did much of the rest.
 
+The original flower scan was performed by **Bünyamin Emre Efe**.
+
 **[Open it in the viewer, with VR](https://oyetkin.github.io/SpecimenViewer/multimodal_vr_app/?flower=yellow)**: the real photos, renders from the same places, and the model as a live 3D object.
 Scene file: [`yellow_flower.blend`](yellow_flower.blend) (textures packed, millimetres).
 
@@ -32,13 +34,20 @@ The leaves would settle it, and they are not in the pictures. The name is theref
 | 43 closed and 31 open florets | Placed one by one from the photo; their form is modelled by hand |
 | 30 more open florets | **Assumed**, to fill the rim where the photo is a blur |
 | Sun, sky, paper, shade at the lower left | Fitted to the photo |
-| Undersides of the petals | **Assumed**: the same paint as the top |
-| Green cup, 13 bracts, stem | **Assumed**, after the species. In their own collection, "Assumed parts" |
+| Undersides of the petals | **Assumed**: the paint of the top, duller, with the veins that such petals show from below |
+| Cup of 13 bracts, stem, white down | **Assumed**, built after photographs of the genus (next picture). In their own collection, "Assumed parts" |
 | Clear block with tape | Corners from the photo, thickness assumed |
 
 ![Seen from the sides](images/views.jpg)
 
 *Generated from the model. No photograph shows the flower from here.*
+
+![Underside of the model and of a real flower](images/underside_vs_reference.jpg)
+
+*Left: the made-up underside, generated from the model, in brighter light. Right: a real* Euryops chrysanthemoides, *[photograph by Nicola van Berkel](https://www.inaturalist.org/observations/338469908), [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/), cropped.
+The bracts of a daisy, often called sepals, are joined into a cup here. All references with their authors: [`reference/`](reference/). The white down is what* E. pectinatus *has and* E. chrysanthemoides *has not. The clearest photographs of the cup were of the second species.*
+
+The stem goes on below the paper. No real one could, but the flower can then be looked at from below in the viewer.
 
 ## How it was done
 
@@ -93,6 +102,7 @@ stiffer, and dark paper had to count as evidence too.
 | `build_scene.py`, `calibrate.py` | The Blender scene; its paint and light |
 | `compare.py`, `render_views.py` | The comparison above; renders for the viewer |
 | `fit/` | What the fits found |
+| `reference/` | Photographs by others, for the underside |
 
 ```bash
 pip install bpy numpy scipy pillow opencv-python-headless torch cma      # Python 3.13
