@@ -6,10 +6,10 @@
 
 *In an emulated headset, with controllers and with hands. The flower is generated from the [Blender model](yellow_flower/), its paint and relief from the photographs. Original scan by Bünyamin Emre Efe.*
 
-- **Live 3D and VR:** [purple flower](https://oyetkin.github.io/SpecimenViewer/multimodal_vr_app/?flower=purple) · [yellow flower](https://oyetkin.github.io/SpecimenViewer/multimodal_vr_app/?flower=yellow) · [☀ sunlit flower, move the sun by hand](https://oyetkin.github.io/SpecimenViewer/multimodal_vr_app/?flower=yellow&l=8). How it works: [`multimodal_vr_app/`](multimodal_vr_app/)
-- **Photographs, also in VR:** [four layers: real scan, Blender render, wireframe, point cloud](https://oyetkin.github.io/SpecimenViewer/four_layer/) · [purple flower](https://oyetkin.github.io/SpecimenViewer/360_scan_purple_flower.html) · [seedling](https://oyetkin.github.io/SpecimenViewer/360_scan_seedling.html) · [white flower](https://oyetkin.github.io/SpecimenViewer/360_scan_white_flower.html) · [flower bud](https://oyetkin.github.io/SpecimenViewer/360_scan_flower_bud.html) · [LED](https://oyetkin.github.io/SpecimenViewer/360_scan_led.html)
+- **[Purple flower](https://oyetkin.github.io/SpecimenViewer/multimodal_vr_app/?flower=purple)** and **[yellow flower](https://oyetkin.github.io/SpecimenViewer/multimodal_vr_app/?flower=yellow)**: live 3D and pictures, layer by layer; the yellow one has a sun to move by hand. How it works: [`multimodal_vr_app/`](multimodal_vr_app/)
+- **[Seedling](https://oyetkin.github.io/SpecimenViewer/360_scan_seedling.html)**, **[white flower](https://oyetkin.github.io/SpecimenViewer/360_scan_white_flower.html)**, **[flower bud](https://oyetkin.github.io/SpecimenViewer/360_scan_flower_bud.html)**, **[LED](https://oyetkin.github.io/SpecimenViewer/360_scan_led.html)**: photographs, also in VR
 
-*All views* on every page leads to every other one. The list is in [`views.js`](views.js).
+Every page has a button for each specimen, and *All views* lists everything there is, by specimen. The list is in [`views.js`](views.js).
 
 ## Pack your own scan
 

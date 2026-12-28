@@ -1,5 +1,5 @@
 // VR: the specimen stands 1.2 m ahead, in the same place whether it is a pair of pictures or the live flower.
-import { state, S, STEP, L, gpu, NAMES, SPLAT, SUNLIT, SUN_SPLAT, sortSunSplats, isField, drawField, drawLayer, canLight, nextLight, hasSun, setSun, photoSun, showPaper, prepareSun, LIGHTS, pace, has, seeThrough, canSeeThrough, turnBy, tiltTo, show, plan, wanted, tick, uploadSome, loaded, column, rowOf, stepCount,
+import { state, S, STEP, L, gpu, NAMES, SPLAT, SUNLIT, SUN_SPLAT, sortSunSplats, isField, drawField, drawLayer, canLight, nextLight, hasSun, setSun, photoSun, hasPaper, showPaper, prepareSun, LIGHTS, pace, has, seeThrough, canSeeThrough, turnBy, tiltTo, show, plan, wanted, tick, uploadSome, loaded, column, rowOf, stepCount,
   spec, drawGrid, turnTo, readyPictures, liveMatrix, sortSplats, lensDistance, resume, mark, ground } from "./app.js";
 import { M4 } from "./gpu.js";
 import { Guide, sunIcon, sunCanvas, hintCanvas } from "./guide.js";
@@ -27,6 +27,7 @@ function gridPictures(eyes, M) {
   const at = eyes.map(e => { const p = M4.apply(M4.rigidInverse(M), e); return [-Math.atan2(p[0], -p[2]) * 180 / Math.PI, Math.atan2(-p[1], Math.hypot(p[0], p[2])) * 180 / Math.PI]; });
   const mid = [(S.hAngles[0] + S.hAngles.at(-1)) / 2, S.layers[state.layer].vAngles[8]];
   const h = at.map(a => column(mid[0] + (a[0] - mid[0]) * xr.reach)), v = at.reduce((s, a) => s + a[1] / at.length, 0);
+  if (xr.swap) h.reverse();
   return readyPictures(state.layer, h, rowOf(state.layer, mid[1] + (v - mid[1]) * xr.reach));
 }
 function eyePictures() {
@@ -49,7 +50,7 @@ const panel = () => [
   { t: "Pictures", act: () => show(wanted().layer, false), on: () => !live(), dim: () => !has(wanted().layer, false) },
   { t: "◀ Layer", act: () => nextLayer(-1) },
   { t: "Layer ▶", act: () => nextLayer(1) },
-  { t: "Swap eyes", act: () => { xr.swap = !xr.swap; }, on: () => xr.swap, dim: () => live() || spec.grid },
+  { t: "Swap eyes", act: () => { xr.swap = !xr.swap; }, on: () => xr.swap && !live(), dim: live },
   { t: () => ["Head: off", "Head: on", "Head: rev"][xr.head], act: () => { xr.head = (xr.head + 1) % 3; }, on: () => xr.head > 0, dim: () => live() || spec.grid },
   { t: "Depth −", act: () => { xr.depth = Math.max(STEP, xr.depth - STEP); xr.reach = Math.max(0.2, xr.reach - 0.1); }, dim: live },
   { t: "Depth +", act: () => { xr.depth = Math.min(40, xr.depth + STEP); xr.reach = Math.min(1.5, xr.reach + 0.1); }, dim: live },
@@ -61,8 +62,7 @@ const panel = () => [
   { t: "Higher", act: () => { tiltTo(state.elev + 5); plan(); } },
   { t: "Recenter", act: () => { xr.place = null; xr.sunAt = null; xr.now = true; } },
   { t: "Exit VR", act: () => xr.session.end() },
-  ...(spec.grid ? [{ t: "Sun in hand", icon: sunIcon, act: () => sunInHand(), on: () => xr.torch && hasSun() }, { t: "Photo sun", act: () => photoLight(), dim: () => !hasSun() }]
-    : [{ t: "Sunlit flower", icon: sunIcon, act: () => open(links().find(v => /[?&]l=8/.test(v.url))) }]),
+  ...(spec.grid ? [{ t: "Sun in hand", icon: sunIcon, act: () => sunInHand(), on: () => xr.torch && hasSun() }, { t: "Paper", act: () => showPaper(!state.paper), on: () => state.paper && hasPaper(), dim: () => !hasPaper() }] : []),
   { t: "Transparent", act: () => seeThrough(!state.through), on: () => state.through && canSeeThrough(), dim: () => !canSeeThrough() },
   { t: "Help", act: () => { xr.help = !xr.help; }, on: () => xr.help },
 ];
@@ -72,30 +72,32 @@ function sunInHand() {
 }
 function photoLight() { xr.sunAt = null; photoSun(); }
 const open = v => { if (v) location.href = v.url; };
-const side = () => NAMES.map((t, i) => ({ t, icon: spec.grid && i >= SUNLIT ? sunIcon : null, act: () => show(i), on: () => wanted().layer === i }))
-  .concat({ t: "Transparent", act: () => seeThrough(!state.through), on: () => state.through && canSeeThrough(), dim: () => !canSeeThrough() }, ...(spec.grid ? [{ t: () => LIGHTS[state.light].t, act: () => nextLight(), dim: () => !canLight() },
-    { t: "Sun in hand", icon: sunIcon, act: sunInHand, on: () => xr.torch && hasSun() }, { t: "Photo sun", act: photoLight, dim: () => !hasSun() },
-    { t: "Paper", act: () => showPaper(!state.paper), on: () => state.paper && hasSun(), dim: () => !hasSun() }] : []));
-/** The two forms of the yellow flower's page are one page: no loading between them. */
-const pages = () => links().map(v => {
-  const sun = /[?&]l=8/.test(v.url), t = v.label.replace("☀ ", ""), icon = sun ? sunIcon : null;
-  if (spec.grid && sun) return { t, icon, act: () => show(SUNLIT, true), on: () => hasSun() };
-  if (v.here) return { t, icon, act: () => { if (hasSun()) show(1, true); }, on: () => !hasSun() };
-  return { t, icon, act: () => open(v) };
-});
-const nextLayer = d => show((wanted().layer + d + NAMES.length) % NAMES.length);
+/** What else the layer on show can do: under the layer names, in places that stay empty for the others. */
+const extras = () => [
+  canSeeThrough() && { t: "Transparent", act: () => seeThrough(!state.through), on: () => state.through },
+  canLight() && { t: LIGHTS[state.light].t, act: () => nextLight() },
+  hasSun() && { t: "Sun in hand", icon: sunIcon, act: sunInHand, on: () => xr.torch }, hasSun() && { t: "Photo sun", act: photoLight },
+  hasPaper() && { t: "Paper", act: () => showPaper(!state.paper), on: () => state.paper },
+].filter(Boolean);
+const slot = i => ({ get icon() { return (extras()[i] || {}).icon; }, t: () => (extras()[i] || { t: "" }).t, gone: () => !extras()[i], act: () => extras()[i].act(), on: () => { const e = extras()[i]; return !!(e && e.on && e.on()); } });
+/** Layers open live wherever they can; the pictures are a button away. */
+const side = () => NAMES.map((t, i) => ({ t, icon: spec.grid && i >= SUNLIT ? sunIcon : null, act: () => show(i, true), on: () => wanted().layer === i }))
+  .concat(spec.grid ? [slot(0), slot(1), slot(2)] : [slot(0)]);
+const SIDE_ROW = spec => spec.grid ? 0.068 : 0.105, SIDE_WIDE = 0.4;      // metres
+const pages = () => links().map(v => ({ t: v.label, act: () => { if (!v.stay) open(v); }, on: () => v.here }));
+const nextLayer = d => show((wanted().layer + d + NAMES.length) % NAMES.length, true);
 const size = f => { xr.scale = Math.max(MIN, Math.min(MAX, f)); };
 
 /** A board of buttons: canvas, texture and the hit test. */
 class Board {
-  constructor(items, cols, cw, ch) {
-    Object.assign(this, { items, cols, rows: Math.ceil(items.length / cols), key: null, tex: null });
+  constructor(items, cols, cw, ch, font = 40) {
+    Object.assign(this, { items, cols, font, rows: Math.ceil(items.length / cols), key: null, tex: null });
     this.canvas = Object.assign(document.createElement("canvas"), { width: cols * cw, height: this.rows * ch });
   }
   at(hit) {
     if (!hit) return -1;
     const x = hit.x * this.cols, y = hit.y * this.rows, c = Math.floor(x), r = Math.floor(y), i = r * this.cols + c;
-    return x - c < 0.04 || x - c > 0.96 || y - r < 0.08 || y - r > 0.92 || i >= this.items.length ? -1 : i;
+    return x - c < 0.04 || x - c > 0.96 || y - r < 0.08 || y - r > 0.92 || i >= this.items.length || (this.items[i].gone && this.items[i].gone()) ? -1 : i;
   }
   refresh() {
     const label = b => typeof b.t === "function" ? b.t() : b.t;
@@ -104,8 +106,9 @@ class Board {
     this.key = key;
     const g = this.canvas.getContext("2d"), w = this.canvas.width / this.cols, h = this.canvas.height / this.rows;
     g.fillStyle = "#1b1b1f"; g.fillRect(0, 0, this.canvas.width, this.canvas.height);
-    g.font = "600 40px system-ui, sans-serif"; g.textAlign = "center"; g.textBaseline = "middle";
+    g.font = `600 ${this.font}px system-ui, sans-serif`; g.textAlign = "center"; g.textBaseline = "middle";
     this.items.forEach((b, i) => {
+      if (b.gone && b.gone()) return;
       const x = i % this.cols * w, y = Math.floor(i / this.cols) * h, dim = b.dim && b.dim(), on = b.on && b.on();
       g.fillStyle = dim ? "#26262a" : on ? "#b8322b" : xr.hover === b ? "#3d6fe0" : "#3a3a42";
       g.beginPath(); g.roundRect(x + w * 0.04, y + h * 0.08, w * 0.92, h * 0.84, 18); g.fill();
@@ -137,7 +140,7 @@ function quads() {
     handle: { c: V.add(panel, V.mul(pv, ph / 2 + 0.02)), u: r, v: pv, w: 0.18, h: 0.028, tex: xr.grey },
     pages: { c: V.sub(panel, V.mul(r, 0.15 + 0.015 + 0.055)), u: r, v: pv, w: 0.11, h: ph, board: xr.pages },
     label: { c: V.add(photo, [0, -h / 2 - 0.06 - (state.live ? 0.13 * xr.scale : 0), 0]), u: r, v: up, w: 0.8, h: 0.06, tex: xr.labelTex },
-    side: { c: V.add(photo, V.mul(r, w * spec.wide / 2 + 0.03 + 0.15)), u: r, v: up, w: 0.3, h: (xr.side.items.length > 10 ? 0.052 : xr.side.items.length > 7 ? 0.072 : 0.0875) * xr.side.items.length, board: xr.side },
+    side: { c: V.add(photo, V.mul(r, w * spec.wide / 2 + 0.03 + SIDE_WIDE / 2)), u: r, v: up, w: SIDE_WIDE, h: SIDE_ROW(spec) * xr.side.items.length, board: xr.side },
   };
   if (xr.help) q.guide = { c: V.sub(photo, V.mul(r, w * spec.wide / 2 + 0.03 + 0.27)), u: r, v: up, w: 0.54, h: 0.54 * xr.guide.canvas.height / xr.guide.canvas.width, board: xr.guide };
   const boards = [q.panel, q.pages, q.side, ...(q.guide ? [q.guide] : [])];
@@ -179,27 +182,30 @@ function sunPlace() {
   const { r, up, f, photo } = xr.place, [x, y, z] = state.sun, l = Math.hypot(x, y), o = l > 0.1 ? [x / l * 0.35, y / l * 0.35, z * 0.1] : [0, -0.35, z * 0.1];
   return V.add(photo, V.add(V.add(V.mul(r, o[0]), V.mul(up, -o[1])), V.mul(f, o[2])));
 }
+/** Hands: only the right one takes the sun, the left one turns the flower. Controllers: either. */
+const mayHold = src => !src.hand || src.handedness === "right";
 /** Does this hand reach for the sun, by pointing at it or by touching it? */
 function atSun(src, frame) {
-  if (!hasSun(state.layer) || !state.sun || xr.torch || holder()) return false;
+  if (!mayHold(src) || !hasSun(state.layer) || !state.sun || xr.torch || holder()) return false;
   const at = sunPlace(), rp = frame.getPose(src.targetRaySpace, xr.space), gp = frame.getPose(src.gripSpace || src.targetRaySpace, xr.space);
   if (gp && Math.hypot(...V.sub(V.of(gp.transform.position), at)) < 0.12) return true;
   if (!rp) return false;
   const to = V.sub(at, V.of(rp.transform.position)), d = V.rot(rp.transform.orientation, [0, 0, -1]), t = V.dot(to, d);
   return t > 0 && Math.hypot(...V.sub(to, V.mul(d, t))) < 0.055;
 }
-/** The sun and what to do with it, written where it is needed: beside the sun, or beside each free hand once "Sun in hand" is on. */
+/** The sun and what to do with it, written where it is needed: beside the sun, or beside each free hand that may take it once "Sun in hand" is on. */
 function sunQuads(frame) {
   if (!hasSun(state.layer) || !state.sun) return [];
   const { r, up } = xr.place, list = [], held = holder();
   const icon = (c, size, lit) => list.push({ c, u: r, v: up, w: size, h: size, tex: lit ? xr.sunTex : xr.dimSunTex });
-  const text = (c, src, what, w = 0.24) => { const t = `${src && src.hand ? "Pinch" : "Pull the trigger"} ${what}`, tex = hint(t); list.push({ c, u: r, v: up, w, h: w * 96 / 640, tex }); };
+  const text = (c, src, what, w = 0.24) => { const t = `${src && src.hand ? "Right hand: pinch" : "Pull the trigger"} ${what}`, tex = hint(t); list.push({ c, u: r, v: up, w, h: w * 96 / 640, tex }); };
   if (held) icon(xr.sunAt || sunPlace(), 0.1, true);
   else if (!xr.torch) {
     const at = sunPlace(), reach = [...xr.session.inputSources].find(s => atSun(s, frame));
     icon(at, reach ? 0.12 : 0.09, true); text(V.sub(at, V.mul(up, 0.085)), reach || { hand: xr.device === "hands" }, "to take the sun", 0.3);
   }
   if (xr.torch) for (const src of xr.session.inputSources) {
+    if (!mayHold(src)) continue;
     const p = (!held || held[0] !== src) && frame.getPose(src.gripSpace || src.targetRaySpace, xr.space);
     if (!p) continue;
     const c = V.add(V.of(p.transform.position), V.mul(up, 0.11));
@@ -291,7 +297,7 @@ function selectStart(e) {
       return;
     }
   }
-  grab(src, xr.torch && hasSun(state.layer) && !holder());                    // one hand has the sun, the other one turns the flower
+  grab(src, mayHold(src) && xr.torch && hasSun(state.layer) && !holder());    // one hand has the sun, the other one turns the flower
 }
 function grab(src, sun = false) { if (!xr.drags.has(src) && !xr.moves.has(src)) { xr.drags.set(src, { sun }); xr.pull = null; } }
 function release(e) {
@@ -359,9 +365,9 @@ async function enter(button, scale) {
   const session = await navigator.xr.requestSession("immersive-vr", { optionalFeatures: ["local-floor", "hand-tracking"] }), gl = gpu.gl;
   await gl.makeXRCompatible();
   xr = window.app.xr = { session, space: null, place: null, q: null, wait: 0, now: false, scale: 1, spin: false, hover: null, pressed: 0,
-    swap: true, torch: false, sunAt: null, device: "controllers", help: true, hints: new Map(), head: 2, depth: 3 * STEP, reach: 0.6, headAngle: 0, headElev: 0,         // eyes swapped, head tracking reversed: as the other viewers start
+    swap: !spec.grid, torch: false, sunAt: null, device: "controllers", help: true, hints: new Map(), head: 2, depth: 3 * STEP, reach: 0.6, headAngle: 0, headElev: 0,         // eyes swapped (the yellow flower: not), head tracking reversed: as the other viewers start
     drags: new Map(), moves: new Map(), pokes: new Map(), down: new Map(), pull: null, dots: [], cursors: [], fps: 0, second: 0, count: 0, frames: 0,
-    panel: new Board(panel(), 4, 250, 118), side: new Board(side(), 1, 400, 116), pages: new Board(pages(), 1, 330, 95),
+    panel: new Board(panel(), 4, 250, 118), side: new Board(side(), 1, 640, Math.round(640 * SIDE_ROW(spec) / SIDE_WIDE), 60), pages: new Board(pages(), 1, 330, 119),
     guide: new Guide(spec.grid), sunTex: gpu.canvasTexture(sunCanvas(true)), dimSunTex: gpu.canvasTexture(sunCanvas(false)),
     labelCanvas: Object.assign(document.createElement("canvas"), { width: 1280, height: 96 }), labelTex: null, caption: "",
     grey: gpu.colourTexture([110, 110, 120]), blue: gpu.colourTexture([90, 220, 255]), white: gpu.colourTexture([255, 255, 255]) };
@@ -375,9 +381,11 @@ async function enter(button, scale) {
   }
   session.addEventListener("selectstart", selectStart); session.addEventListener("selectend", release);
   session.addEventListener("squeezestart", e => grab(e.inputSource)); session.addEventListener("squeezeend", release);
-  session.addEventListener("end", () => { xr = window.app.xr = null; button.textContent = "Enter VR"; resume(); mark(); });
+  session.addEventListener("end", () => { xr = window.app.xr = null; button.textContent = "Enter VR"; state.paper = paper; resume(); mark(); });
   button.textContent = "Exit VR";
-  state.xr = xr; state.paper = false;   // a flower in the room; the sheet is a button away
+  const paper = state.paper;
+  state.xr = xr; if (!wanted().live) show(wanted().layer, true);     // live in the headset, wherever there is a live form
+  state.paper = false;   // a flower in the room; the sheet is a button away
   tiltTo(state.elev);                     // the page lets the flower turn right over, the headset does not
   session.requestAnimationFrame(vrFrame);
 }

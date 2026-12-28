@@ -1392,7 +1392,7 @@ function pressButton(i) {
   if (i >= 200) { setLayer(i - 200); return; }
   if (i >= 100) {                          // page link: the next page re-enters VR where the browser allows
     const L = LINKS[i - 100];
-    if (L && !L.here) location.href = L.url.split("#")[0];
+    if (L && !(L.stay ?? L.here)) location.href = L.url.split("#")[0];
     return;
   }
   const b = PANEL_BUTTONS[i];
@@ -1421,7 +1421,7 @@ function vrPanelGeometry() {             // panel plus the grab bar along its to
   L.panel = quadBuffer({ c: L.panelC, u: L.r, v: L.pv, w, h }, L.panel);
   L.handle = quadBuffer({ c: V3.add(L.panelC, V3.mul(L.pv, h / 2 + 0.02)), u: L.r, v: L.pv, w: w * 0.6, h: 0.03 }, L.handle);
   if (LINKS.length) {
-    const lw = 0.11, lh = Math.min(0.032 * LINKS.length, 0.25);
+    const lw = 0.11, lh = Math.min(0.04 * LINKS.length, 0.25);
     const c = V3.add(V3.sub(L.panelC, V3.mul(L.r, w / 2 + 0.015 + lw / 2)), V3.mul(L.pv, (lh - h) / 2));
     L.links = quadBuffer({ c, u: L.r, v: L.pv, w: lw, h: lh }, L.links);
   }
@@ -1433,7 +1433,7 @@ function vrPhotoGeometry() {             // photo 0.8 m tall at size 1, label ju
   L.photo = quadBuffer({ c: L.photoC, u: L.r, v: L.up, w: pw, h: ph }, L.photo);
   L.label = quadBuffer({ c: V3.add(L.photoC, [0, -ph / 2 - 0.06, 0]), u: L.r, v: L.up, w: 0.75, h: 0.07 }, L.label);
   if (SIDE.length) {                       // layer buttons to the right of the photo, level with its middle
-    const w = 0.3, h = 0.087 * SIDE.length;
+    const w = 0.4, h = 0.115 * SIDE.length;
     L.side = quadBuffer({ c: V3.add(L.photoC, V3.mul(L.r, pw / 2 + 0.03 + w / 2)), u: L.r, v: L.up, w, h }, L.side);
   }
 }
