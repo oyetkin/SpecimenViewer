@@ -21,6 +21,33 @@ The [four layers](../four_layer/) of the purple flower and a Gaussian splat, in 
 
 Layers 1 and 5 come from photographs alone. Layers 2 to 4 come from the fitted model, in which the throat and the table are assumed.
 
+## The yellow flower
+
+**[Open it](https://oyetkin.github.io/SpecimenViewer/multimodal_vr_app/?flower=yellow)**, or press *Yellow flower* on the page (*Yellow 3D* in the headset).
+
+![Photo, live model, and the live model from the side and from below](images/yellow.jpg)
+
+*Top left: photograph. The other three: the live model, generated from the [Blender scene](../yellow_flower/). Sides and underside were never photographed.*
+
+| Layer | As pictures | Live |
+|---|---|---|
+| 1 Real scan | 288 photographs from 17 × 17 places straight above | None: *Live 3D* is grey |
+| 2 Blender render | The same 17 × 17 places | The [Blender model](../yellow_flower/), light and shadow included |
+| 3 Wireframe, 4 Point cloud | None: *Pictures* is grey | Yes |
+
+The original scan was performed by Bünyamin Emre Efe.
+
+This flower did not turn, the camera moved over it, so two things work differently:
+
+- **Pictures lie on the paper.** Each photograph is laid on the sheet where the camera saw it, so the paper stays still and the flower stands out from it. Each eye gets the photograph taken nearest to its own direction, and moving
+  your head picks others. *Swap eyes* and *Head* are not needed and grey. Nothing is blended.
+- **The window is small.** The photographs span about 2½ degrees, a little less than the 3 degrees between two eyes at 1.2 m. By default a head or eye movement therefore counts 0.6 times. *Depth − / +* changes that: more depth, or more room to move the head.
+  Eyes that see photographs from different columns also see moments up to 3 minutes apart, while the flower sagged a little.
+
+The sun stands still with the flower, so its light is baked into the paint once. From below, the paper disappears to show the underside, which was baked with a soft light from below.
+The files take about 5 MB for the live model, 29 MB for the photographs (41 dB) and 31 MB for the renders.
+The render pictures were made just before the underside was remodelled. From above, that change is hidden or smaller than a pixel.
+
 ## In VR
 
 ![Left and right eye in the emulated headset](images/vr.jpg)
@@ -115,7 +142,7 @@ edge of the photographs in VR.
 
 In desktop Chromium with software graphics: every layer in each of its forms, ASTC and BC7. In an emulated headset ([IWER](https://github.com/meta-quest/immersive-web-emulation-runtime)):
 layer buttons, panel, thumbstick, grabbing, head tracking, and gliding down to the scan's height. **Not tested on a real Quest 2**, so
-the frame rate and whether its browser grants 1.4 GB are open questions. `?mb=800` at the end of the address sets a smaller budget, `?scale=1.3` a sharper picture in the headset.
+the frame rate (the yellow model has 288,000 triangles) and whether its browser grants 1.4 GB are open questions. `?mb=800` at the end of the address sets a smaller budget, `?scale=1.3` a sharper picture in the headset.
 
 ## Files
 
@@ -123,8 +150,9 @@ the frame rate and whether its browser grants 1.4 GB are open questions. `?mb=80
 |---|---|
 | `index.html`, `app.js`, `vr.js`, `gpu.js` | Page, state and loading, VR, drawing. Plain WebGL 2 and WebXR, no framework |
 | `pictures.js`, `splats.js` | Workers: unpacking pictures, sorting splats |
-| `data/` | KTX2 rings, live flower, paint, palettes |
+| `data/`, `yellow/` | KTX2 rings, live flower, paint, palettes; the same for the yellow flower |
 | `tools/pack_textures.py`, `tools/bake_model.py` | Make `data/` |
+| `tools/bake_yellow.py` | Makes `yellow/`; the commands are at its top |
 | `lib/` | Basis Universal transcoder, unchanged, Apache 2.0 |
 
 ```bash

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Purple flower: pictures and live 3D</title>
+<title>Flowers: pictures and live 3D</title>
 <style>
   html, body { margin: 0; height: 100%; background: #17171a; color: #eee; font: 14px/1.3 system-ui, -apple-system, "Segoe UI", sans-serif; overflow: hidden; }
   #view { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; cursor: grab; user-select: none; -webkit-user-select: none; }
@@ -20,6 +20,7 @@
   #see:has(:disabled) { color: #777; cursor: default; }
   #see input { accent-color: #e33; margin: 0 6px 0 0; vertical-align: -1px; }
   #nav { position: fixed; top: 10px; left: 10px; display: flex; flex-wrap: wrap; gap: 6px; max-width: 45%; }
+  #nav a[aria-current] { border-color: #e33; }
   #nav a { color: #ddd; text-decoration: none; background: rgba(60,60,60,.55); border: 1px solid #666; border-radius: 6px; padding: 6px 10px; font-size: 13px; }
   #hud { position: fixed; left: 10px; bottom: 10px; font: 12px ui-monospace, Menlo, Consolas, monospace; color: #bbb; background: rgba(0,0,0,.45); padding: 4px 8px; border-radius: 4px; pointer-events: none; max-width: 70%; }
   #vr { position: fixed; right: 10px; bottom: 10px; display: none; font: 600 16px system-ui, sans-serif; color: #fff; background: #2a6df4; border: 0; border-radius: 8px; padding: 12px 20px; }
@@ -29,7 +30,7 @@
 <body>
 <canvas id="view"></canvas>
 <div id="side"><div id="modes"><button id="live">Live 3D</button><button id="pics">Pictures</button></div><label id="see" title="Shows what lies behind the surfaces. Live 3D only." hidden><input type="checkbox" id="through"> Transparent</label></div>
-<nav id="nav"><a href="../index.html">Four layers</a><a href="../360_scan_purple_flower.html">Purple flower scan</a></nav>
+<nav id="nav"><a data-flower="purple" href="?flower=purple">Purple flower</a><a data-flower="yellow" href="?flower=yellow">Yellow flower</a><a href="../index.html">Four layers</a><a href="../360_scan_purple_flower.html">Purple flower scan</a></nav>
 <div id="hud"></div>
 <div id="msg">Loading…</div>
 <button id="vr">Enter VR</button>

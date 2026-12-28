@@ -17,6 +17,8 @@ every step of the scan (1.4°) on 19 rings from the capture height to 90° highe
 
 *Top: photographs, 60° apart. Bottom: the Blender scene from the same camera at the same angles.*
 
+The [yellow flower](../yellow_flower/) is a second model, built from photographs taken only from above.
+
 ## Which flower is it?
 
 **Most likely *Veronica polita*, the grey field-speedwell.**

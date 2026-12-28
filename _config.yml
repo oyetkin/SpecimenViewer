@@ -10,5 +10,8 @@ exclude:
   - examples/360_scan_flower_bud
   - examples/360_scan_led
   - examples/2018_heart
+  - examples/raster_scan_yellow_flower
+  - yellow_flower/yellow_flower.blend
+  - yellow_flower/fit
   - polyjet_print/files
   - blender_model_creator/examples

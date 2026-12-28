@@ -2,7 +2,7 @@
 
 `pack360.py` packs turntable / multi-layer specimen scans into a single self-contained HTML viewer (drag to rotate, switch layers, WebXR stereo mode for VR headsets).
 
-**Live demos:** [four layers: real scan, Blender render, wireframe, point cloud](https://oyetkin.github.io/SpecimenViewer/) · [the same with live 3D, for VR](https://oyetkin.github.io/SpecimenViewer/multimodal_vr_app/) · [seedling](https://oyetkin.github.io/SpecimenViewer/360_scan_seedling.html) · [purple flower](https://oyetkin.github.io/SpecimenViewer/360_scan_purple_flower.html) · [white flower](https://oyetkin.github.io/SpecimenViewer/360_scan_white_flower.html) · [flower bud](https://oyetkin.github.io/SpecimenViewer/360_scan_flower_bud.html) · [LED](https://oyetkin.github.io/SpecimenViewer/360_scan_led.html)
+**Live demos:** [four layers: real scan, Blender render, wireframe, point cloud](https://oyetkin.github.io/SpecimenViewer/) · [the same with live 3D, for VR](https://oyetkin.github.io/SpecimenViewer/multimodal_vr_app/) · [yellow flower, live 3D](https://oyetkin.github.io/SpecimenViewer/multimodal_vr_app/?flower=yellow) · [seedling](https://oyetkin.github.io/SpecimenViewer/360_scan_seedling.html) · [purple flower](https://oyetkin.github.io/SpecimenViewer/360_scan_purple_flower.html) · [white flower](https://oyetkin.github.io/SpecimenViewer/360_scan_white_flower.html) · [flower bud](https://oyetkin.github.io/SpecimenViewer/360_scan_flower_bud.html) · [LED](https://oyetkin.github.io/SpecimenViewer/360_scan_led.html)
 
 ## Requirements
 
@@ -75,6 +75,17 @@ VR mode needs HTTPS (GitHub Pages works) or localhost.
 wireframe, point cloud and a Gaussian splat of the scan as live 3D objects that stand in the room and need no steps.
 **[Open it](https://oyetkin.github.io/SpecimenViewer/multimodal_vr_app/)**.
 
+It also has a [yellow flower](https://oyetkin.github.io/SpecimenViewer/multimodal_vr_app/?flower=yellow), next section.
+
+## A flower rebuilt from photographs taken from above
+
+[![Photograph and render](yellow_flower/images/photo_vs_render.jpg)](yellow_flower/)
+
+*Left: photograph. Right: Blender render. Original scan by Bünyamin Emre Efe.*
+
+The yellow flower was not on a turntable: a stepper rig took 288 photographs from straight above, through a window of about 2½ degrees.
+[`yellow_flower/`](yellow_flower/) turns them into a Blender scene, using the parallax and the shadows. The underside is made up.
+
 ## From a scan to a Blender model with one command
 
 [![Photographs above, the Blender model below](blender_model_creator/images/white_flower.jpg)](blender_model_creator/)
@@ -89,3 +100,5 @@ The original concept comes from a student project at Izmir Science High School (
 > Yetkin, O., Akcin, E., Gokcan, H., Karaoglu, F., Savasan, B., Sendemir, A. Development of a Low Cost Open Source 3D Scanner and Viewer for Biological Specimens. IITEEC 2019 International Instructional Technologies in Engineering Education Conference, March 29, 2019, Ege University, Izmir, Turkey. [Full text (PDF)](docs/IITEEC2019_Yetkin_et_al.pdf)
 
 The microscopic scans were performed by another group of students in 2022 ([Cansu Yetkin](https://www.linkedin.com/in/cansu-yetkin-a60032339/), [Kerem Bozkaya](https://www.linkedin.com/in/kerem-bozkaya-6101a0418/), Bulut Bolcal, Caglar Balik) as an entry into the 2023 TEKNOFEST competition.
+
+The [yellow flower](examples/raster_scan_yellow_flower/) was scanned by Bünyamin Emre Efe.
