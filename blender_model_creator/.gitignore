@@ -1,0 +1,5 @@
+.venv/
+.pyenv/
+*_work/
+__pycache__/
+*.blend1
