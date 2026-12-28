@@ -1,7 +1,8 @@
 // The purple flower: the scan as photographs, the model in three layers, each as pictures (every scan step, on 19 heights)
 // and as a live 3D object, and the Gaussian splat trained on the photographs, live only.
 // The yellow flower (?flower=yellow): photographed from 17 x 17 places straight above, so its pictures lie on the paper and
-// each view gets the one taken nearest to it; the model live in three layers.
+// each view gets the one taken nearest to it; the model live in three layers; and the light field: the same photographs looked up
+// through the depth found in them, so that they too can be seen live from places in between and a little beyond.
 import { Gpu, M4, specimenMatrix } from "./gpu.js";
 import { startVR } from "./vr.js";
 
@@ -11,19 +12,20 @@ const canvas = $("view"), query = new URLSearchParams(location.search);
  *  wide: how far the panel moves aside. cut: a live model ends this far below its middle in VR. */
 const FLOWERS = {
   purple: { title: "Purple flower", data: "data/", pics: [1, 1, 1, 1, 0], live: [0, 1, 1, 1, 1], angle: 178, elev: 20, low: -15, high: 90, wide: 1, cut: 1 },
-  yellow: { title: "Yellow flower", data: "yellow/", pics: [1, 1, 0, 0], live: [0, 1, 1, 1], angle: 0, elev: 0, low: -90, high: 90, wide: 1.45, cut: 99, grid: true },
+  yellow: { title: "Yellow flower", data: "yellow/", pics: [1, 1, 0, 0, 0], live: [0, 1, 1, 1, 1], angle: 0, elev: 0, low: -90, high: 90, wide: 1.45, cut: 99, grid: true },
 };
 const flowerName = query.get("flower") === "yellow" ? "yellow" : "purple";
 export const spec = FLOWERS[flowerName], otherFlower = flowerName === "yellow" ? ["Purple 3D", "?flower=purple"] : ["Yellow 3D", "?flower=yellow"];
-export const NAMES = ["Real scan", "Blender render", "Wireframe", "Point cloud", "Gaussian splat"].slice(0, spec.live.length);
-export const SCAN = 0, SPLAT = 4;
-/** The scan is photographs only, the splat is live only; the yellow flower's lines and points are live only too. */
+export const NAMES = ["Real scan", "Blender render", "Wireframe", "Point cloud", spec.grid ? "Light field" : "Gaussian splat"];
+export const SCAN = 0, SPLAT = spec.grid ? -1 : 4, FIELD = spec.grid ? 4 : -1;
+/** The scan is photographs only, the splat and the light field are live only; the yellow flower's lines and points are live only too. */
 export const has = (layer, live) => !!(live ? spec.live : spec.pics)[layer];
 
 // ---- what is on show. angle: the scan's turntable angle in degrees; elev: degrees above the scan camera.
 export const state = { layer: 1, live: true, angle: 178, elev: 0, zoom: 1, through: false, dirty: true, xr: null, headElev: 0 };   // headElev: added by the head's height in VR
 const LOW = spec.low, HIGH = spec.high;  // how far the live flower tilts in VR; on the page it turns right over. The pictures have 0 to 90
 const SPLAT_HIGH = 15;                   // the same for the splat, which falls apart further from the height of its photographs
+const FIELD_REACH = 25;                  // the light field, either way: beyond, too much shows that no photograph saw
 let prefer = true;                       // live or pictures, as last chosen: kept while visiting a layer that has one form only
 let glide = null;                        // { layer, live, elev, angle }: on the way to a view that the wanted pictures have
 export let S = null, STEP = 1, gpu = null, L = null;
@@ -31,15 +33,19 @@ const mod = (a, n) => ((a % n) + n) % n;
 export const changed = () => { state.dirty = true; };
 
 export function turnBy(deg) { turnTo(state.angle + deg); }
-export function turnTo(a) { state.angle = sideways(state.live, mod(a, 360)); changed(); }
+export function turnTo(a) { state.angle = sideways(state.layer, state.live, mod(a, 360)); changed(); }
 /** The nearest angle that can be shown: the yellow flower's pictures cover only a few degrees. */
-function sideways(live, a) {
+function sideways(layer, live, a) {
+  if (live && layer === FIELD) return mod(reach(signed(a)), 360);
   if (live || !spec.grid || !S) return a;
   return mod(Math.max(S.hAngles[0], Math.min(S.hAngles.at(-1), signed(a))), 360);
 }
-const signed = a => mod(a + 180, 360) - 180;
+const signed = a => mod(a + 180, 360) - 180, reach = a => Math.max(-FIELD_REACH, Math.min(FIELD_REACH, a));
+/** The light field turns slowly: its whole range is a sixth of what one drag turns the others. */
+export const pace = () => state.live && state.layer === FIELD ? 0.15 : 1;
 /** The nearest tilt that a layer can show. */
 function within(layer, live, e) {
+  if (live && layer === FIELD) return reach(signed(e));
   if (live && !state.xr) return mod(e + 180, 360) - 180;
   if (live) return Math.max(LOW, Math.min(layer === SPLAT ? SPLAT_HIGH : HIGH, e));
   if (spec.grid) return S ? Math.max(S.layers[layer].vAngles[0], Math.min(S.layers[layer].vAngles.at(-1), e)) : e;
@@ -53,7 +59,7 @@ export function tiltTo(e) {
 /** Show a layer, as pictures or live if that is asked for. If it lacks the current height, go there first, then switch. */
 export function show(layer, live = prefer) {
   if (has(layer, live)) prefer = live; else live = !live;
-  const goal = within(layer, live, state.elev), angle = sideways(live, state.angle);
+  const goal = within(layer, live, state.elev), angle = sideways(layer, live, state.angle);
   glide = Math.abs(goal - state.elev) > 0.5 || Math.abs(signed(angle - state.angle)) > 0.5 ? { layer, live, elev: goal, angle } : null;
   if (!glide) Object.assign(state, { layer, live, elev: goal, angle });
   mark(); changed(); plan();
@@ -120,11 +126,11 @@ function setupRings() {
 }
 function cost(q) {                       // smaller = loaded earlier, dropped later
   const w = wanted(), d = Math.abs(q.r - rowOf(q.l, state.elev + state.headElev));
-  if (q.l === w.layer) return d <= 2 ? d : 10 + d;
+  if (q.l === w.layer || (w.layer === FIELD && q.l === SCAN)) return d <= 2 ? d : 10 + d;
   return d === 0 ? 0.5 + q.l / 10 : 100 + d + q.l / 10;
 }
 export function plan() {
-  if (!S || (PHONE && wanted().live)) return;
+  if (!S || (PHONE && wanted().live && wanted().layer !== FIELD)) return;
   const order = rings.map(q => [cost(q), q]).sort((a, b) => a[0] - b[0]).map(x => x[1]);
   let room = BUDGET;
   const keep = new Set();
@@ -222,6 +228,19 @@ export function drawGrid(pic, eye, VP, M) {
   const place = S.places[pic.row][pic.cols[eye]];
   gpu.drawSheet(pic.store, pic.cols[eye], M4.mul(VP, M), place, S.plane);
 }
+/** The light field for an eye: the ready photograph taken nearest to its direction, looked up through the flower's depth. */
+export function drawField(VP, VM, M) {
+  if (!gpu.field) return;
+  const p = M4.apply(M4.rigidInverse(VM), [0, 0, 0]), h = -Math.atan2(p[0], -p[2]) * 180 / Math.PI, v = Math.atan2(-p[1], Math.hypot(p[0], p[2])) * 180 / Math.PI;
+  let best = 1e9, at = null;
+  for (const q of rings) if (q.l === SCAN && q.store) S.places[q.r].forEach((o, c) => {
+    const d = Math.hypot(o.h - h, o.v - v);
+    if (d < best && q.store.have[c]) { best = d; at = { store: q.store, row: q.r, col: c }; }
+  });
+  if (!at) return;
+  gpu.drawField(at.store, at.col, at.row * stepCount() + at.col, M4.mul(VP, M), S.places[at.row][at.col].to);
+  return at;
+}
 export const lensDistance = () => 1 / Math.tan(L.rig.fov_deg * Math.PI / 360);
 
 let sorter = null, sorting = false, lastSort = null;
@@ -251,6 +270,7 @@ function draw() {
   if (state.live) {
     if (!gpu.live) return;
     const M = liveMatrix(state.layer);
+    if (state.layer === FIELD) { drawField(M4.mul(P, FLIP), M4.mul(FLIP, M), M); return; }
     if (state.layer === SPLAT) sortSplats(M4.mul(FLIP, M));
     gpu.drawLive(state.layer, P, FLIP, M, spinOf(state.layer), [w, h], ONE, D, { through: state.through });
   } else if (S) {
@@ -269,7 +289,7 @@ function hud() {
   let t = state.live ? `${NAMES[state.layer]}, live   ${a.toFixed(1)}°   tilt ${state.elev.toFixed(0)}°`
     : spec.grid ? `${NAMES[state.layer]}   picture ${column(a) + 1} of ${stepCount()} across, ${rowOf(state.layer, state.elev) + 1} of ${Y.vframes} up`
     : `${NAMES[state.layer]}   picture ${column(a) + 1}/${stepCount()}` + (Y.vframes > 1 ? `   ${Y.vAngles[rowOf(state.layer, state.elev)]}° up` : "   one height only");
-  if (S && !(PHONE && state.live)) t += settled ? "" : `   pictures ${Math.floor(100 * part)}%`;
+  if (S && !(PHONE && state.live && state.layer !== FIELD)) t += settled ? "" : `   pictures ${Math.floor(100 * part)}%`;
   if (t !== lastHud) $("hud").textContent = lastHud = t;
 }
 export function mark() {
@@ -315,9 +335,9 @@ canvas.addEventListener("pointermove", e => {
   fingers.set(e.pointerId, e);
   const [a, b] = [...fingers.values()], h = pictureHeight() / state.zoom, slow = state.live ? Math.max(1, state.zoom) : 1;
   if (b && drag.gap) { zoom(drag.zoom * Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY) / drag.gap); return; }
-  const small = spec.grid && !state.live ? 0.02 : 1;                         // the yellow flower's pictures cover three degrees
+  const small = spec.grid && !state.live ? 0.02 : pace();                         // the yellow flower's pictures cover three degrees
   turnTo(drag.angle + (a.clientX - drag.x) / (h * 0.75) * 355 * small / slow);
-  tiltTo(drag.elev + (a.clientY - drag.y) / h * 95 * (small < 1 ? 0.04 : 1) / slow);
+  tiltTo(drag.elev + (a.clientY - drag.y) / h * 95 * (small < 0.1 ? 0.04 : small) / slow);
 });
 for (const n of ["pointerup", "pointercancel"]) canvas.addEventListener(n, e => { fingers.delete(e.pointerId); startDrag(); if (!fingers.size) { canvas.classList.remove("dragging"); plan(); } });
 const zoom = z => { state.zoom = Math.max(0.5, Math.min(8, z)); changed(); };
@@ -344,19 +364,29 @@ async function loadLive() {
   const [meta, packed, picture, wall] = await Promise.all([fetch(spec.data + "live.json").then(r => r.json()), fetch(spec.data + "live.bin.gz").then(r => r.arrayBuffer()),
     ...(spec.grid ? ["paint"] : ["paint", "backdrop"]).map(n => fetch(`${spec.data}${n}.webp`).then(r => r.blob()))]);
   const [paint, backdrop] = await Promise.all([picture, wall].filter(Boolean).map(b => createImageBitmap(b, { colorSpaceConversion: "none", premultiplyAlpha: "none" })));
-  let raw = packed;                      // (some servers unpack .gz files on the way)
-  const head = new Uint8Array(packed, 0, 2);
-  if (head[0] === 0x1f && head[1] === 0x8b) raw = await new Response(new Blob([packed]).stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer();
-  const types = { float32: Float32Array, uint8: Uint8Array, int8: Int8Array, uint16: Uint16Array, uint32: Uint32Array }, A = {};
+  const raw = await unpacked(packed), types = { float32: Float32Array, uint8: Uint8Array, int8: Int8Array, uint16: Uint16Array, uint32: Uint32Array }, A = {};
   for (const [k, { at, type, shape }] of Object.entries(meta.arrays)) A[k] = new types[type](raw, at, shape.reduce((a, b) => a * b, 1));
   L = { ...meta, arrays: A };
   gpu.loadLive(L, paint, backdrop);
+  if (FIELD > 0) loadField().catch(e => console.warn(e));
   if (!A.splat) { L.arrays = null; return; }
   sorter = new Worker("splats.js");
   sorter.onmessage = e => { gpu.sortedSplats(e.data); sorting = false; changed(); };
   const pos = A.splat_position.slice(), look = A.splat.slice();
   sorter.postMessage({ pos, look, scale: L.splat_sh }, [pos.buffer, look.buffer]);
   L.arrays = null;
+}
+async function loadField() {
+  const get = n => fetch(spec.data + n), flat = b => createImageBitmap(b, { colorSpaceConversion: "none", premultiplyAlpha: "none" });
+  const [meta, raw, sheet, lamps] = await Promise.all([get("field.json").then(r => r.json()), get("field.bin.gz").then(r => r.arrayBuffer()).then(unpacked),
+    get("field_sheet.webp").then(r => r.blob()).then(flat), get("field_lamps.png").then(r => r.blob()).then(flat)]);
+  gpu.loadField(meta, raw, sheet, lamps);
+  changed();
+}
+async function unpacked(packed) {        // (some servers unpack .gz files on the way)
+  const head = new Uint8Array(packed, 0, 2);
+  if (head[0] !== 0x1f || head[1] !== 0x8b) return packed;
+  return new Response(new Blob([packed]).stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer();
 }
 async function start() {
   document.title = `${spec.title}: pictures and live 3D`;

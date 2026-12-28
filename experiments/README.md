@@ -8,6 +8,7 @@ assets they load, so GitHub Pages can serve them.
 | Experiment | Live preview | Size | Notes |
 |---|---|---|---|
 | Light field (unstructured lumigraph, WebGL2) | [purple flower](https://oyetkin.github.io/SpecimenViewer/experiments/light_field/purple_flower.html) | 7.4 MB, self-contained | Drag to turn and look from above or below; "Mark filled-in" shows surface no photo saw. |
+| Light field of a planar scan (two-plane, with depth) | [yellow flower](https://oyetkin.github.io/SpecimenViewer/experiments/light_field/yellow_flower.html) | 17 MB, self-contained | Drag to move the viewpoint, open the aperture and click to focus. Original scan by Bünyamin Emre Efe. Method and failures in [`light_field/`](../light_field/). |
 | SDF / watertight mesh (NeuS on CPU) | [purple flower](https://oyetkin.github.io/SpecimenViewer/experiments/sdf_mesh/purple_flower.html) | 3.8 MB glb | Clay mount cropped. Switch colour, lit, and geometry-only views. |
 | Gaussian splatting | [purple flower](https://oyetkin.github.io/SpecimenViewer/experiments/gaussian_splatting/viewer.html?scan=purple_flower) · [LED](https://oyetkin.github.io/SpecimenViewer/experiments/gaussian_splatting/viewer.html?scan=led) · [seedling](https://oyetkin.github.io/SpecimenViewer/experiments/gaussian_splatting/viewer.html?scan=seedling) | 20 / 28 / 16 MB ply | Standard 3DGS .ply with SH degree 3, drawn with [GaussianSplats3D](https://github.com/mkkellogg/GaussianSplats3D). Left drag orbits, right drag pans, wheel zooms. |
 | Gaussian splatting + SEVA views | [purple flower, +20° ring](https://oyetkin.github.io/SpecimenViewer/experiments/gaussian_splatting/viewer.html?scan=purple_flower_seva) · [purple flower, all rings](https://oyetkin.github.io/SpecimenViewer/experiments/gaussian_splatting/viewer.html?scan=purple_flower_seva_all) · [seedling, +20/+40° rings](https://oyetkin.github.io/SpecimenViewer/experiments/gaussian_splatting/viewer.html?scan=seedling_seva) · [seedling, all rings](https://oyetkin.github.io/SpecimenViewer/experiments/gaussian_splatting/viewer.html?scan=seedling_seva_all) | 16-18 MB ply each | Same splats trained with extra synthetic views from [Stable Virtual Camera](../seva/README.md) above and below the capture height. Best seen from above; compare with the plain flower. |
@@ -34,6 +35,7 @@ Kept because they show what goes wrong:
 
 ```
 light_field/purple_flower.html        copy of light_field/demo/purple_flower_lightfield.html
+light_field/yellow_flower.html        built by light_field/lf_build_planar.py
 sdf_mesh/purple_flower.html           sdf_mesh/viewer.html, defaulting to purple_flower.glb
 sdf_mesh/purple_flower.glb            copy of sdf_mesh/results/purple_flower/mesh_cropped.glb
 gaussian_splatting/viewer.html        splat viewer (?scan=purple_flower | purple_flower_render | purple_flower_seva | purple_flower_seva_all | led | seedling | seedling_seva | seedling_seva_all)

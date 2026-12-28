@@ -1,5 +1,5 @@
 // VR: the specimen stands 1.2 m ahead, in the same place whether it is a pair of pictures or the live flower.
-import { state, S, STEP, L, gpu, NAMES, SPLAT, has, seeThrough, canSeeThrough, turnBy, tiltTo, show, plan, wanted, tick, uploadSome, loaded, column, rowOf, stepCount,
+import { state, S, STEP, L, gpu, NAMES, SPLAT, FIELD, drawField, pace, has, seeThrough, canSeeThrough, turnBy, tiltTo, show, plan, wanted, tick, uploadSome, loaded, column, rowOf, stepCount,
   spec, otherFlower, drawGrid, turnTo, readyPictures, liveMatrix, spinOf, sortSplats, lensDistance, resume, mark, ground } from "./app.js";
 import { M4 } from "./gpu.js";
 
@@ -56,7 +56,7 @@ const PANEL = [
   { t: "Size −", act: () => size(xr.scale / 1.25) },
   { t: "Size +", act: () => size(xr.scale * 1.25) },
   { t: "Reset size", act: () => size(1) },
-  { t: "Spin", act: () => { xr.spin = !xr.spin; }, on: () => xr.spin },
+  { t: "Spin", act: () => { xr.spin = !xr.spin; }, on: () => xr.spin, dim: () => wanted().layer === FIELD },
   { t: "Lower", act: () => { tiltTo(state.elev - 5); plan(); } },
   { t: "Higher", act: () => { tiltTo(state.elev + 5); plan(); } },
   { t: "Recenter", act: () => { xr.place = null; xr.now = true; } },
@@ -178,8 +178,8 @@ function input(frame, dt) {
       }
     } else if (src.gamepad) {
       const gp = src.gamepad, [x, y] = gp.axes.length >= 4 ? [gp.axes[2], gp.axes[3]] : [gp.axes[0] || 0, gp.axes[1] || 0];
-      if (Math.abs(x) > 0.15) turnBy(x * dt * 90);
-      if (Math.abs(y) > 0.15) { xr.tilted = true; tiltTo(state.elev - y * dt * 40); }
+      if (Math.abs(x) > 0.15) turnBy(x * dt * 90 * pace());
+      if (Math.abs(y) > 0.15) { xr.tilted = true; tiltTo(state.elev - y * dt * 40 * Math.min(1, 2 * pace())); }
       const click = (i, fn) => { const k = src.handedness + i, now = !!(gp.buttons[i] && gp.buttons[i].pressed); if (now && !xr.down.get(k)) fn(); xr.down.set(k, now); };
       click(3, () => show(wanted().layer, !wanted().live));                  // stick pressed: live 3D or pictures
       click(4, () => nextLayer(1));                                          // A, X
@@ -199,11 +199,11 @@ function input(frame, dt) {
       const [d, p] = held[0];
       if (!d.start) Object.assign(d, { start: p, angle: state.angle, elev: state.elev });
       const m = V.sub(p, d.start);
-      turnTo(d.angle + V.dot(m, xr.place.r) / 0.5 * SPAN);
-      if (Math.abs(m[1]) > 0.01) tiltTo(d.elev - m[1] / 0.5 * 95);
+      turnTo(d.angle + V.dot(m, xr.place.r) / 0.5 * SPAN * pace());
+      if (Math.abs(m[1]) > 0.01) tiltTo(d.elev - m[1] / 0.5 * 95 * Math.min(1, 2 * pace()));
     }
   }
-  if (xr.spin && !held.length) turnBy(30 * dt);
+  if (xr.spin && !held.length && state.layer !== FIELD) turnBy(30 * dt);
 }
 function selectStart(e) {
   if (!xr.q) return;
@@ -268,7 +268,8 @@ function vrFrame(now, frame) {
     const Vm = view.transform.inverse.matrix, VP = M4.mul(view.projectionMatrix, Vm);
     gl.viewport(vp.x, vp.y, vp.width, vp.height);
     gpu.drawQuads(VP);
-    if (M) gpu.drawLive(state.layer, view.projectionMatrix, Vm, M, spinOf(state.layer), [vp.width, vp.height], room, lensDistance(), { from: 1.2 / (0.4 * xr.scale), cut: spec.cut, through: state.through });
+    if (M && state.layer === FIELD) xr.field = drawField(VP, M4.mul(Vm, M), M);
+    else if (M) gpu.drawLive(state.layer, view.projectionMatrix, Vm, M, spinOf(state.layer), [vp.width, vp.height], room, lensDistance(), { from: 1.2 / (0.4 * xr.scale), cut: spec.cut, through: state.through });
     else if (pics && spec.grid) drawGrid(pics, Math.min(i, pics.cols.length - 1), VP, here);
     else if (pics) gpu.drawPicture(pics.store, pics.cols[eye], M4.mul(VP, room), lensDistance(), eyeRoll(pics.cols[eye], pics.row));
   });

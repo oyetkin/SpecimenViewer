@@ -1,0 +1,336 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Light field</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #111; color: #ddd; font: 14px/1.4 system-ui, sans-serif; }
+  body { display: flex; flex-direction: column; align-items: center; }
+  header { padding: 8px 12px; text-align: center; }
+  h1 { font-size: 16px; margin: 0; font-weight: 600; }
+  header p { margin: 2px 0 0; color: #999; font-size: 12px; }
+  #wrap { flex: 1; position: relative; display: flex; align-items: center; justify-content: center; width: 100%; min-height: 0; }
+  #c { touch-action: none; cursor: grab; background: #000; max-width: 100%; max-height: 100%; }
+  #c:active { cursor: grabbing; }
+  #map { position: absolute; left: 10px; bottom: 10px; width: 102px; height: 102px; background: rgba(0,0,0,.55); border-radius: 6px; }
+  #bar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: center; padding: 8px; }
+  #bar label { display: flex; gap: 6px; align-items: center; }
+  button { background: #2a2a2a; color: #ddd; border: 1px solid #444; border-radius: 4px; padding: 4px 10px; font: inherit; cursor: pointer; }
+  button.on { background: #3d5a80; border-color: #5b7fb0; }
+  #read { font-variant-numeric: tabular-nums; color: #aaa; min-width: 17em; text-align: center; }
+  #msg { position: fixed; top: 45%; width: 100%; text-align: center; color: #aaa; pointer-events: none; }
+</style>
+</head>
+<body>
+<header>
+  <h1 id="title">Light field</h1>
+  <p>Drag to move the viewpoint, wheel or pinch to zoom. Open the aperture and click a petal to focus on it.</p>
+</header>
+<div id="wrap"><canvas id="c"></canvas><canvas id="map" width="204" height="204" title="Dots: where the photos were taken. Orange: used now. Cross: the viewpoint."></canvas></div>
+<div id="bar">
+  <label>Aperture <input id="ap" type="range" min="0" max="1" step="0.01" value="0"></label>
+  <label>Focus <input id="focus" type="range" min="-0.02" max="0.2" step="0.001"></label>
+  <button id="sway">Sway</button>
+  <button id="blend" title="Mix the four nearest photos instead of showing the nearest one">Blend photos</button>
+  <button id="even" class="on" title="Take out the shadow of the phone, which moves from photo to photo">Even light</button>
+  <button id="mark" title="Tint what no photo saw">Mark filled-in</button>
+  <button id="depth">Show depth</button>
+  <button id="reset">Reset</button>
+  <span id="read"></span>
+</div>
+<div id="msg">Loading...</div>
+<script>
+"use strict";
+const LF = /*__LF_DATA__*/null;
+const $ = id => document.getElementById(id);
+const { W, H, f: F, sheet: N, ref: REF, margin: MARGIN } = LF, COUNT = LF.photos.length, CX = (W - 1) / 2, CY = (H - 1) / 2;
+const LIMIT = 25;                        // degrees off the middle
+const PHONE = /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent);
+const CACHE = PHONE ? 16 : 48;           // full-size photos kept on the graphics chip
+document.title = LF.title + ": light field"; $("title").textContent = document.title;
+
+const canvas = $("c"), gl = canvas.getContext("webgl2", { antialias: true, preserveDrawingBuffer: true, alpha: false });
+if (!gl) { $("msg").textContent = "This browser has no WebGL 2."; throw 0; }
+const half = gl.getExtension("EXT_color_buffer_float") || gl.getExtension("EXT_color_buffer_half_float");
+
+// ---- small maths: 3 x 3 rows first, cameras as { R, t }: X_cam = R X + t
+const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2], sub = (a, b) => a.map((v, i) => v - b[i]);
+const mv = (R, x) => R.map(r => dot(r, x)), tv = (R, x) => [0, 1, 2].map(j => R[0][j] * x[0] + R[1][j] * x[1] + R[2][j] * x[2]);
+const mm = (A, B) => A.map(r => [0, 1, 2].map(j => r[0] * B[0][j] + r[1] * B[1][j] + r[2] * B[2][j]));
+const CAMS = LF.R.map((R, i) => ({ R, t: LF.t[i], eye: tv(R, LF.t[i]).map(v => -v) }));
+/** Point at height h over the sheet, on the middle photo's ray through a pixel. */
+function point(px, py, h) { const r = [(px - CX) / F, (py - CY) / F, 1], s = (1 - h) / dot(r, N); return r.map(v => v * s); }
+const PIVOT = point(CX, CY, LF.middle);
+/** The middle camera swung about the pivot: az to the right, el up, in degrees. */
+function orbit(az, el) {
+  const a = az * Math.PI / 180, e = el * Math.PI / 180, ca = Math.cos(a), sa = Math.sin(a), ce = Math.cos(e), se = Math.sin(e);
+  const R = mm([[1, 0, 0], [0, ce, se], [0, -se, ce]], [[ca, 0, sa], [0, 1, 0], [-sa, 0, ca]]);
+  return { R, t: sub(PIVOT, mv(R, PIVOT)) };
+}
+const eyeOf = c => tv(c.R, c.t).map(v => -v);
+/** Column-major 3 x 4 for a shader: point -> photo coordinates 0..1, homogeneous. */
+function toPhoto(c) {
+  const k = [[F / W, 0, (CX + 0.5) / W], [0, F / H, (CY + 0.5) / H], [0, 0, 1]], A = mm(k, c.R), b = mv(k, c.t);
+  return [A[0][0], A[1][0], A[2][0], A[0][1], A[1][1], A[2][1], A[0][2], A[1][2], A[2][2], ...b];
+}
+const NEAR = 0.2, FAR = 3;
+function toScreen(c, zoom) {             // the same camera as a WebGL matrix, column-major
+  const m = toPhoto(c), o = [], p = (FAR + NEAR) / (FAR - NEAR), q = -2 * FAR * NEAR / (FAR - NEAR);
+  for (let j = 0; j < 4; j++) { const [u, v, w] = m.slice(3 * j, 3 * j + 3); o.push((2 * u - w) * zoom, -(2 * v - w) * zoom, p * w + (j === 3 ? q : 0), w); }
+  return o;
+}
+const direction = e => { const d = sub(e, PIVOT); return [Math.atan2(d[0], -d[2]) * 180 / Math.PI, Math.atan2(-d[1], Math.hypot(d[0], d[2])) * 180 / Math.PI]; };
+const DIRS = CAMS.map(c => direction(c.eye)), MID = direction(CAMS[REF].eye);
+
+// ---- shaders
+function program(vs, fs) {
+  const p = gl.createProgram();
+  for (const [t, s] of [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]]) {
+    const o = gl.createShader(t); gl.shaderSource(o, "#version 300 es\nprecision highp float; precision highp sampler2DArray;\n" + s); gl.compileShader(o);
+    if (!gl.getShaderParameter(o, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(o));
+    gl.attachShader(p, o);
+  }
+  gl.linkProgram(p);
+  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
+  return { p, u: new Proxy({}, { get: (t, k) => t[k] ??= gl.getUniformLocation(p, k) }) };
+}
+const COLOURFUL = `float colourful(vec3 c){ return clamp((max(c.r,c.g)-c.b)*255./45.-55./45.,0.,1.); }
+  float within(vec2 p){ vec2 e=min(p,1.-p)*vec2(${W}.,${H}.); return clamp(min(e.x,e.y)/12.,0.,1.); }`;
+const PHOTOS = `uniform sampler2D ph0, ph1, ph2, ph3; uniform mat4x3 to[4]; uniform vec4 weight, which; uniform sampler2DArray lamps; uniform bool even;
+  vec3 lamp(int k, vec2 p){ return exp2(texture(lamps,vec3(clamp(p,0.,1.),which[k])).rgb*4.-2.); }
+  vec2 at(int k, vec3 X){ vec3 q=to[k]*vec4(X,1.); return q.xy/q.z; }`;
+// the sheet: from the photos where they see it, from the plate where the specimen is in the way
+const sheetProg = program(`uniform mat4 VP; uniform vec3 corner[4]; out vec3 X; out vec2 uv; void main(){ X=corner[gl_VertexID]; uv=vec2(gl_VertexID&1,gl_VertexID>>1); gl_Position=VP*vec4(X,1.); }`,
+  `in vec3 X; in vec2 uv; uniform sampler2D plate; uniform bool mark; out vec4 o; ${PHOTOS} ${COLOURFUL}
+  void add(sampler2D s, int k, vec3 pl, float seen, inout vec3 c){ if(weight[k]<=0.) return; vec2 p=at(k,X); vec3 a=texture(s,p).rgb;
+    if(!even) pl=(pl+4./255.)*lamp(k,p)-4./255.; else a=(a+4./255.)/lamp(k,p)-4./255.;
+    float y=0.; for(int i=0;i<8;i++){ float t=float(i)*.7854; y=max(y,colourful(texture(s,p+vec2(cos(t),sin(t))*3.5/vec2(${W}.,${H}.)).rgb)); }
+    c+=weight[k]*mix(pl,a,within(p)*seen*(1.-smoothstep(0.,.25,y))); }
+  void main(){ vec4 pl=texture(plate,uv); float seen=pl.a; vec3 c=vec3(0.);
+    add(ph0,0,pl.rgb,seen,c); add(ph1,1,pl.rgb,seen,c); add(ph2,2,pl.rgb,seen,c); add(ph3,3,pl.rgb,seen,c);
+    if(mark) c=mix(vec3(1.,.25,.65),c,seen>0.02?1.:.45); o=vec4(c,1.); }`);
+// the specimen: the photo's own colour decides on the rim what belongs to it
+const meshProg = program(`layout(location=0) in vec3 pos; layout(location=1) in float core; uniform mat4 VP; out vec3 X; out float c; void main(){ X=pos; c=core; gl_Position=VP*vec4(pos,1.); }`,
+  `in vec3 X; in float c; uniform bool depth; uniform vec3 N; uniform vec2 range; out vec4 o; ${PHOTOS} ${COLOURFUL}
+  void add(sampler2D s, int k, inout vec4 q){ if(weight[k]<=0.) return; vec2 p=at(k,X); vec3 a=texture(s,p).rgb; float m=max(smoothstep(.2,.9,colourful(a)),smoothstep(.3,.8,c)); if(even) a=(a+4./255.)/lamp(k,p)-4./255.; q+=weight[k]*vec4(a*m,m); }
+  void main(){ vec4 q=vec4(0.); add(ph0,0,q); add(ph1,1,q); add(ph2,2,q); add(ph3,3,q); if(q.a<.04) discard;
+    if(depth){ float t=clamp((1.-dot(N,X)-range.x)/(range.y-range.x),0.,1.); q.rgb=q.a*clamp(vec3(1.5)-abs(4.*t-vec3(3.,2.,1.)),0.,1.)*.95; }
+    o=vec4(q.rgb/q.a,q.a); }`);
+// one photo laid on the plane in focus, added up over the aperture
+const layProg = program(`uniform mat4 VP; uniform vec3 corner[4]; uniform mat4x3 to; out vec3 q; void main(){ vec3 X=corner[gl_VertexID]; q=to*vec4(X,1.); gl_Position=VP*vec4(X,1.); }`,
+  `in vec3 q; uniform sampler2DArray small; uniform float layer; out vec4 o; ${COLOURFUL} void main(){ vec2 p=q.xy/q.z; float w=within(p)+1e-3; vec3 c=texture(small,vec3(clamp(p,0.,1.),layer)).rgb; o=vec4(pow(c,vec3(2.2))*w,w); }`);
+const showProg = program(`out vec2 uv; void main(){ uv=vec2(gl_VertexID&1,gl_VertexID>>1); gl_Position=vec4(uv*2.-1.,0.,1.); }`,
+  `in vec2 uv; uniform sampler2D sum; out vec4 o; void main(){ vec4 q=texture(sum,uv); o=vec4(pow(q.rgb/max(q.a,1e-4),vec3(1./2.2)),1.); }`);
+
+// ---- data
+const bytes = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
+const px = new Uint16Array(bytes(LF.px).buffer), hs = new Float32Array(bytes(LF.h).buffer), core = bytes(LF.core), tri = new Uint32Array(bytes(LF.tri).buffer);
+const blobs = LF.photos.map(s => new Blob([bytes(s)], { type: "image/webp" })); LF.photos = null;
+const range = (() => { const s = Array.from(hs).sort((a, b) => a - b); return [s[Math.floor(s.length * 0.01)], s[Math.floor(s.length * 0.99)]]; })();
+const posBuf = gl.createBuffer(), mesh = gl.createVertexArray(), empty = gl.createVertexArray();
+/** fn: height -> height, for trying other proxies ("the specimen is flat"). */
+function setProxy(fn = h => h) {
+  const p = new Float32Array(3 * hs.length);
+  for (let i = 0; i < hs.length; i++) p.set(point(px[2 * i], px[2 * i + 1], fn(hs[i])), 3 * i);
+  gl.bindBuffer(gl.ARRAY_BUFFER, posBuf); gl.bufferData(gl.ARRAY_BUFFER, p, gl.STATIC_DRAW);
+}
+setProxy();
+gl.bindVertexArray(mesh);
+gl.bindBuffer(gl.ARRAY_BUFFER, posBuf); gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0);
+gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ARRAY_BUFFER, core, gl.STATIC_DRAW); gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 1, gl.UNSIGNED_BYTE, true, 0, 0);
+gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, tri, gl.STATIC_DRAW);
+gl.bindVertexArray(null);
+const plane = (h, m = MARGIN) => [[-m, -m], [W + m, -m], [-m, H + m], [W + m, H + m]].flatMap(([x, y]) => point(x - 0.5, y - 0.5, h));
+function texture(target = gl.TEXTURE_2D, mips = false) {
+  const t = gl.createTexture(); gl.bindTexture(target, t);
+  gl.texParameteri(target, gl.TEXTURE_MIN_FILTER, mips ? gl.LINEAR_MIPMAP_LINEAR : gl.LINEAR); gl.texParameteri(target, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.texParameteri(target, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(target, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  return t;
+}
+const picture = (b, o = {}) => createImageBitmap(b, { colorSpaceConversion: "none", premultiplyAlpha: "none", ...o });
+let plateTex = null, lampTex = null;
+const cache = new Map(), coming = new Map();                 // photo -> texture, last used last
+function photo(i) {
+  if (coming.has(i)) return coming.get(i);
+  const p = picture(blobs[i]).then(bmp => {
+    const t = texture(gl.TEXTURE_2D, true);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, bmp); gl.generateMipmap(gl.TEXTURE_2D); bmp.close();
+    cache.set(i, t); coming.delete(i);
+    while (cache.size > CACHE) { const [k, old] = cache.entries().next().value; gl.deleteTexture(old); cache.delete(k); }
+    dirty = true;
+  });
+  coming.set(i, p);
+  return p;
+}
+const use = i => { const t = cache.get(i); if (t) { cache.delete(i); cache.set(i, t); } return t; };
+// every photo at half size (a quarter on phones), for the aperture: loaded when it is first opened
+const SW = W / (PHONE ? 4 : 2), SH = H / (PHONE ? 4 : 2);
+let small = null, smallReady = 0, smallJob = null;
+function loadSmall() {
+  return smallJob ??= (async () => {
+    small = texture(gl.TEXTURE_2D_ARRAY); gl.texStorage3D(gl.TEXTURE_2D_ARRAY, 1, gl.RGB8, SW, SH, COUNT);
+    for (let i = 0; i < COUNT; i++) {
+      const bmp = await picture(blobs[i], { resizeWidth: SW, resizeHeight: SH, resizeQuality: "medium" });
+      gl.bindTexture(gl.TEXTURE_2D_ARRAY, small); gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, 0, 0, i, SW, SH, 1, gl.RGB, gl.UNSIGNED_BYTE, bmp); bmp.close();
+      smallReady = i + 1;
+      if (i % 24 === 23) dirty = true;
+    }
+    dirty = true;
+  })();
+}
+
+// ---- which photos: nearest by direction from the specimen
+function nearest(eye, skip) {
+  const d = direction(eye);
+  return DIRS.map((q, i) => [Math.hypot(q[0] - d[0], q[1] - d[1]), i]).filter(q => !(skip && skip.includes(q[1]))).sort((a, b) => a[0] - b[0]).slice(0, 5);
+}
+function choose(eye, blend, skip) {
+  const n = nearest(eye, skip);
+  if (!blend) return [[n[0][1], 1]];
+  const w = n.slice(0, 4).map(([d]) => Math.max(0, 1 - d / Math.max(n[4][0], 1e-6)) / (d + 1e-3)), s = w.reduce((a, b) => a + b, 0) || 1;   // Buehler et al. 2001
+  return n.slice(0, 4).map(([, i], k) => [i, s > 0 ? w[k] / s : 0]).filter(q => q[1] > 0);
+}
+
+// ---- drawing
+function draw(cam, set, o) {             // set: [[photo, weight]]; o: size, zoom, mark, depth
+  const VP = toScreen(cam, o.zoom), to = new Float32Array(48), w = [0, 0, 0, 0];
+  set.forEach(([i, k], j) => { to.set(toPhoto(CAMS[i]), 12 * j); w[j] = k; gl.activeTexture(gl.TEXTURE0 + j); gl.bindTexture(gl.TEXTURE_2D, cache.get(i)); });
+  for (let j = set.length; j < 4; j++) { gl.activeTexture(gl.TEXTURE0 + j); gl.bindTexture(gl.TEXTURE_2D, cache.get(set[0][0])); }
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, canvas.width, canvas.height);
+  gl.clearColor(0.07, 0.07, 0.07, 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT); gl.enable(gl.DEPTH_TEST);
+  gl.activeTexture(gl.TEXTURE5); gl.bindTexture(gl.TEXTURE_2D_ARRAY, lampTex);
+  for (const { p, u } of [sheetProg, meshProg]) {
+    gl.useProgram(p); gl.uniformMatrix4fv(u.VP, false, VP); gl.uniformMatrix4x3fv(u.to, false, to); gl.uniform4fv(u.weight, w);
+    gl.uniform1i(u.lamps, 5); gl.uniform4fv(u.which, [0, 1, 2, 3].map(j => (set[j] || set[0])[0])); gl.uniform1i(u.even, o.even);
+    ["ph0", "ph1", "ph2", "ph3"].forEach((n, j) => gl.uniform1i(u[n], j));
+  }
+  gl.useProgram(sheetProg.p); gl.uniform3fv(sheetProg.u.corner, plane(0)); gl.uniform1i(sheetProg.u.mark, o.mark);
+  gl.activeTexture(gl.TEXTURE4); gl.bindTexture(gl.TEXTURE_2D, plateTex); gl.uniform1i(sheetProg.u.plate, 4);
+
+  gl.bindVertexArray(empty); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+  gl.useProgram(meshProg.p); gl.uniform1i(meshProg.u.depth, o.depth); gl.uniform3fv(meshProg.u.N, N); gl.uniform2fv(meshProg.u.range, range);
+  gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+  gl.bindVertexArray(mesh); gl.drawElements(gl.TRIANGLES, tri.length, gl.UNSIGNED_INT, 0);
+  gl.disable(gl.BLEND); gl.bindVertexArray(null); gl.activeTexture(gl.TEXTURE0);
+}
+let sum = null;
+/** Every photo within the aperture, laid on the plane in focus and averaged (Isaksen et al. 2000): what stands off the plane blurs. */
+function drawFocus(cam, radius, h, zoom) {
+  const w = canvas.width, k = canvas.height;
+  if (!sum || sum.w !== w || sum.h !== k) {
+    if (sum) { gl.deleteTexture(sum.t); gl.deleteFramebuffer(sum.f); }
+    sum = { t: texture(), f: gl.createFramebuffer(), w, h: k }; gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA16F, w, k);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, sum.f); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, sum.t, 0);
+  }
+  gl.bindFramebuffer(gl.FRAMEBUFFER, sum.f); gl.viewport(0, 0, w, k); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
+  gl.disable(gl.DEPTH_TEST); gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE);
+  const { p, u } = layProg, d = direction(eyeOf(cam));
+  gl.useProgram(p); gl.uniformMatrix4fv(u.VP, false, toScreen(cam, zoom)); gl.uniform3fv(u.corner, plane(h));
+  gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D_ARRAY, small); gl.uniform1i(u.small, 0); gl.bindVertexArray(empty);
+  const used = [];
+  DIRS.forEach((q, i) => { if (i < smallReady && Math.hypot(q[0] - d[0], q[1] - d[1]) <= radius) used.push(i); });
+  if (!used.length) used.push(nearest(eyeOf(cam)).find(q => q[1] < smallReady)?.[1] ?? 0);
+  for (const i of used) { gl.uniformMatrix4x3fv(u.to, false, toPhoto(CAMS[i])); gl.uniform1f(u.layer, i); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4); }
+  gl.disable(gl.BLEND); gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, w, k);
+  gl.useProgram(showProg.p); gl.bindTexture(gl.TEXTURE_2D, sum.t); gl.uniform1i(showProg.u.sum, 0); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+  gl.bindVertexArray(null);
+  return used;
+}
+
+// ---- state and page
+const S = { az: 0, el: 0, zoom: 1, ap: 0, focus: LF.middle, sway: false, blend: false, mark: false, depth: false, even: true };
+let dirty = true, shown = null, used = [];
+$("focus").value = S.focus;
+function size() {
+  const b = $("wrap").getBoundingClientRect(), d = Math.min(2, devicePixelRatio || 1), k = Math.min(b.width / W, b.height / H);
+  canvas.style.width = W * k + "px"; canvas.style.height = H * k + "px";
+  canvas.width = Math.max(1, Math.round(W * k * d)); canvas.height = Math.max(1, Math.round(H * k * d)); dirty = true;
+}
+addEventListener("resize", size);
+const RADIUS = () => S.ap * 2.2;         // degrees; 2.2 takes in every photo from the middle
+function frame(now) {
+  requestAnimationFrame(frame);
+  if (S.sway) { S.az = 1.1 * Math.cos(now / 900); S.el = 1.1 * Math.sin(now / 900); dirty = true; }
+  if (!dirty || !plateTex) return;
+  dirty = false;
+  const cam = orbit(S.az, S.el), eye = eyeOf(cam);
+  if (S.ap > 0 && half) { loadSmall(); if (smallReady) used = drawFocus(cam, RADIUS(), S.focus, S.zoom); }
+  else {
+    const set = choose(eye, S.blend);
+    set.forEach(([i]) => { if (!use(i)) photo(i); });
+    if (set.every(([i]) => cache.has(i))) shown = set;
+    if (shown && shown.every(([i]) => cache.has(i))) { draw(cam, shown, S); used = shown.map(q => q[0]); }
+    nearest(eye).forEach(([, i]) => { if (!cache.has(i)) photo(i); });
+  }
+  readout(eye);
+}
+function readout(eye) {
+  const d = direction(eye), g = $("map").getContext("2d"), at = q => [102 + (q[0] - MID[0]) * 62, 102 - (q[1] - MID[1]) * 62], set = new Set(used);
+  g.clearRect(0, 0, 204, 204);
+  DIRS.forEach((q, i) => { const [x, y] = at(q), on = set.has(i); g.fillStyle = on ? "#ff9d2e" : "#777"; g.beginPath(); g.arc(x, y, on ? 4 : 2, 0, 7); g.fill(); });
+  const [x, y] = at(d).map(v => Math.max(6, Math.min(198, v))); g.strokeStyle = "#fff"; g.lineWidth = 2; g.beginPath(); g.moveTo(x - 6, y); g.lineTo(x + 6, y); g.moveTo(x, y - 6); g.lineTo(x, y + 6); g.stroke();
+  const off = nearest(eye)[0][0];
+  $("read").textContent = `${S.az.toFixed(1)}° across, ${S.el.toFixed(1)}° up` + (off > 0.3 ? `, ${off.toFixed(0) < 1 ? off.toFixed(1) : off.toFixed(0)}° outside the scan` : "") + (S.ap > 0 ? `, ${used.length} photos` + (smallReady < COUNT ? ` (loading ${smallReady})` : "") : "");
+}
+const clamp = v => Math.max(-LIMIT, Math.min(LIMIT, v));
+const fingers = new Map(); let drag = null;
+const begin = () => { const [a, b] = [...fingers.values()]; drag = a && { x: a.clientX, y: a.clientY, az: S.az, el: S.el, zoom: S.zoom, gap: b && Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY) }; };
+canvas.addEventListener("pointerdown", e => { canvas.setPointerCapture(e.pointerId); fingers.set(e.pointerId, e); if (fingers.size === 1) canvas.moved = 0; begin(); });
+canvas.addEventListener("pointermove", e => {
+  if (!fingers.has(e.pointerId)) return;
+  fingers.set(e.pointerId, e);
+  const [a, b] = [...fingers.values()];
+  if (b) { S.zoom = Math.max(1, Math.min(8, drag.zoom * Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY) / drag.gap)); canvas.moved = 99; dirty = true; return; }
+  const dx = a.clientX - drag.x, dy = a.clientY - drag.y;
+  canvas.moved = Math.max(canvas.moved, Math.hypot(dx, dy));
+  if (canvas.moved < 4) return;
+  if (S.sway) toggle("sway");
+  const k = 24 / canvas.clientHeight / S.zoom, soft = (from, by) => clamp(from + by);
+  S.az = soft(drag.az, -dx * k); S.el = soft(drag.el, dy * k); dirty = true;
+});
+for (const n of ["pointerup", "pointercancel"]) canvas.addEventListener(n, e => {
+  if (n === "pointerup" && fingers.size === 1 && canvas.moved < 4) focusAt(e);
+  fingers.delete(e.pointerId); begin();
+});
+/** Height under a click, from the proxy as the middle photo shows it. */
+function focusAt(e) {
+  const b = canvas.getBoundingClientRect(), x = ((e.clientX - b.left) / b.width - 0.5) / S.zoom * W + W / 2, y = ((e.clientY - b.top) / b.height - 0.5) / S.zoom * H + H / 2;
+  const P = toPhoto(orbit(S.az, S.el)); let best = 36, h = 0;
+  for (let i = 0; i < hs.length; i++) {
+    const X = point(px[2 * i], px[2 * i + 1], hs[i]), q = [0, 1, 2].map(r => P[r] * X[0] + P[3 + r] * X[1] + P[6 + r] * X[2] + P[9 + r]);
+    const d = (q[0] / q[2] * W - x) ** 2 + (q[1] / q[2] * H - y) ** 2; if (d < best) { best = d; h = hs[i]; }
+  }
+  S.focus = h; $("focus").value = h; if (!S.ap) { S.ap = 1; $("ap").value = 1; } dirty = true;
+}
+canvas.addEventListener("wheel", e => { e.preventDefault(); S.zoom = Math.max(1, Math.min(8, S.zoom * Math.exp(-e.deltaY * 0.0015))); dirty = true; }, { passive: false });
+function toggle(k) { S[k] = !S[k]; $(k).classList.toggle("on", S[k]); dirty = true; }
+for (const k of ["sway", "blend", "mark", "depth", "even"]) $(k).onclick = () => toggle(k);
+for (const k of ["ap", "focus"]) $(k).oninput = e => { S[k] = +e.target.value; dirty = true; };
+$("reset").onclick = () => { for (const k of ["sway", "blend", "mark", "depth"]) if (S[k]) toggle(k); if (!S.even) toggle("even"); Object.assign(S, { az: 0, el: 0, zoom: 1, ap: 0, focus: LF.middle }); $("ap").value = 0; $("focus").value = S.focus; dirty = true; };
+addEventListener("keydown", e => { const k = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1] }[e.key]; if (!k || e.target.type === "range") return; S.az = clamp(S.az + k[0] * 0.15); S.el = clamp(S.el + k[1] * 0.15); dirty = true; e.preventDefault(); });
+
+/** For render_planar.js: a view at photo size as a data URL. photo: stand exactly where that photo was taken; skip: photos not to use. */
+window.lfRender = async ({ az = 0, el = 0, zoom = 1, photo: i, skip, blend = false, mark = false, depth = false, even = true, ap = 0, focus = LF.middle, proxy, scale = 1, type = "image/png" }) => {
+  const cam = i === undefined ? orbit(az, el) : CAMS[i];
+  canvas.width = W * scale; canvas.height = H * scale; dirty = false;
+  if (ap > 0) { await loadSmall(); drawFocus(cam, ap * 2.2, focus, zoom); }
+  else {
+    setProxy(proxy === undefined ? undefined : () => proxy);
+    const set = choose(eyeOf(cam), blend, skip);
+    await Promise.all(set.map(q => use(q[0]) ? 0 : photo(q[0])));
+    draw(cam, set, { zoom, mark, depth, even });
+  }
+  dirty = false;
+  return canvas.toDataURL(type, 0.95);
+};
+window.lfInfo = { names: LF.names, place: LF.place, middle: LF.middle, S };
+Promise.all([picture(new Blob([bytes(LF.plate)], { type: "image/webp" })), picture(new Blob([bytes(LF.lamps)], { type: "image/png" }))]).then(([b, l]) => {
+  const [lw, lh] = LF.lamp, pen = new OffscreenCanvas(lw, lh * COUNT).getContext("2d"); pen.drawImage(l, 0, 0);
+  lampTex = texture(gl.TEXTURE_2D_ARRAY); gl.texImage3D(gl.TEXTURE_2D_ARRAY, 0, gl.RGBA8, lw, lh, COUNT, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(pen.getImageData(0, 0, lw, lh * COUNT).data.buffer));
+  plateTex = texture(gl.TEXTURE_2D, true); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, b); gl.generateMipmap(gl.TEXTURE_2D);
+  size(); $("msg").textContent = ""; window.lfReady = true; requestAnimationFrame(frame);
+}).catch(e => { $("msg").textContent = "Could not start: " + e.message; });
+</script>
+</body>
+</html>

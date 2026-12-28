@@ -26,6 +26,8 @@ export function specimenMatrix(rig, spinDeg, elevDeg) {
 const SRGB = `vec3 srgb(vec3 x){ x=clamp(x,0.,1.); return mix(12.92*x, 1.055*pow(max(x,1e-6),vec3(1./2.4))-0.055, step(0.0031308,x)); }
   vec3 linear(vec3 x){ return mix(x/12.92, pow((x+0.055)/1.055,vec3(2.4)), step(0.04045,x)); }`;
 
+const FIELD = `float colourful(vec3 c){ return clamp((max(c.r,c.g)-c.b)*255./45.-55./45.,0.,1.); }
+  uniform mediump sampler2DArray lamps; uniform float lamp; vec3 even(vec3 c, vec2 p){ return (c+4./255.)*exp2(2.-4.*texture(lamps,vec3(clamp(p,0.,1.),lamp)).rgb)-4./255.; }`;       // as in light_field/planar_geometry.py
 const SHADERS = {
   // ---- flat things: panels, labels, dots
   flat: [`in vec3 p; in vec2 t; uniform mat4 VP; out vec2 uv; void main(){ uv=t; gl_Position=VP*vec4(p,1.); }`,
@@ -39,6 +41,18 @@ const SHADERS = {
   sheet: [`uniform mat4 VPM; uniform vec2 corner[4]; uniform float Z; uniform mat4x3 to; out vec3 q;
     void main(){ vec4 p=vec4(corner[gl_VertexID],Z,1.); q=to*p; gl_Position=VPM*p; }`,
     `in vec3 q; uniform mediump sampler2DArray pic; uniform float layer; out vec4 o; void main(){ o=vec4(texture(pic,vec3(q.xy/q.z,layer)).rgb,1.); }`],
+  // ---- the light field. First the sheet: from the photograph where it shows it, elsewhere from `plate`.
+  // Each photograph's light is evened out by its lamp picture: the phone's own shadow travelled with it, and two eyes would see two shadows
+  fieldSheet: [`uniform mat4 VPM; uniform vec3 corner[4]; uniform mat4x3 to; out vec3 q; out vec2 uv;
+    void main(){ vec4 p=vec4(corner[gl_VertexID],1.); uv=vec2(gl_VertexID&1,gl_VertexID>>1); q=to*p; gl_Position=VPM*p; }`,
+    `in vec3 q; in vec2 uv; uniform mediump sampler2DArray pic; uniform sampler2D plate; uniform float layer; out vec4 o; ${FIELD}
+    void main(){ vec2 p=q.xy/q.z, e=min(p,1.-p)*vec2(textureSize(pic,0)); vec4 b=texture(plate,uv); float y=0.;
+      for(int i=0;i<8;i++){ float t=float(i)*.7854; y=max(y,colourful(texture(pic,vec3(p+vec2(cos(t),sin(t))*3.5/vec2(textureSize(pic,0)),layer)).rgb)); }
+      o=vec4(mix(b.rgb,even(texture(pic,vec3(p,layer)).rgb,p),b.a*clamp(min(e.x,e.y)/12.,0.,1.)*(1.-smoothstep(0.,.25,y))),1.); }`],
+  // ---- then the flower on its depth; on the rim the photograph's colour says what belongs to it
+  field: [`in vec3 pos; in float core; uniform mat4 VPM; uniform mat4x3 to; out vec3 q; out float c; void main(){ c=core; q=to*vec4(pos,1.); gl_Position=VPM*vec4(pos,1.); }`,
+    `in vec3 q; in float c; uniform mediump sampler2DArray pic; uniform float layer; out vec4 o; ${FIELD}
+    void main(){ vec2 p=q.xy/q.z; vec3 a=texture(pic,vec3(p,layer)).rgb; float m=max(smoothstep(.2,.9,colourful(a)),smoothstep(.3,.8,c)); if(m<.04) discard; o=vec4(even(a,p),m); }`],
   tiles: [null,                          // same corners as `block`
     `in vec2 uv; uniform highp usampler2D page; uniform sampler2D pal; uniform int first; uniform ivec2 size; out vec4 o;
     vec3 px(ivec2 p){
@@ -203,6 +217,42 @@ export class Gpu {
     gl.uniformMatrix4fv(u.VPM, false, VPM); gl.uniform2fv(u.corner, place.corners); gl.uniformMatrix4x3fv(u.to, false, place.to); gl.uniform1f(u.Z, Z);
     this.bind(0, gl.TEXTURE_2D_ARRAY, s.tex); gl.uniform1i(u.pic, 0); gl.uniform1f(u.layer, i);
     gl.bindVertexArray(this.empty); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+  }
+
+  // ---- the light field: depth of the flower, the sheet behind it, the light of each photograph
+  loadField({ vertices, triangles, corners, lamp }, raw, sheet, lamps) {
+    const gl = this.gl, f = this.field = { corners, count: 3 * triangles, mesh: gl.createVertexArray() };
+    gl.bindVertexArray(f.mesh);
+    [[0, 3, gl.FLOAT, false, new Float32Array(raw, 0, 3 * vertices)], [1, 1, gl.UNSIGNED_BYTE, true, new Uint8Array(raw, 12 * vertices + 12 * triangles, vertices)]].forEach(([i, n, type, norm, data]) => {
+      gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW); gl.enableVertexAttribArray(i); gl.vertexAttribPointer(i, n, type, norm, 0, 0);
+    });
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint32Array(raw, 12 * vertices, 3 * triangles), gl.STATIC_DRAW);
+    gl.bindVertexArray(null);
+    f.sheet = this.texture(gl.TEXTURE_2D, gl.LINEAR, gl.LINEAR_MIPMAP_LINEAR);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, sheet); gl.generateMipmap(gl.TEXTURE_2D);
+    const [w, h] = lamp, n = lamps.height / h, pen = new OffscreenCanvas(w, lamps.height).getContext("2d");
+    pen.drawImage(lamps, 0, 0);
+    f.lamps = this.texture(gl.TEXTURE_2D_ARRAY, gl.LINEAR);
+    gl.texImage3D(gl.TEXTURE_2D_ARRAY, 0, gl.RGBA8, w, h, n, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(pen.getImageData(0, 0, w, h * n).data.buffer));
+    this.bytes += raw.byteLength + sheet.width * sheet.height * 5.4 + w * h * n * 4;
+  }
+  /** Picture i of store s, the lamp-th photograph, which sees places as `to` says. */
+  drawField(s, i, lamp, VPM, to) {
+    const gl = this.gl, f = this.field;
+    this.bind(1, gl.TEXTURE_2D, f.sheet); this.bind(2, gl.TEXTURE_2D_ARRAY, f.lamps); this.bind(0, gl.TEXTURE_2D_ARRAY, s.tex);
+    for (const name of ["fieldSheet", "field"]) {
+      const u = this.use(name);
+      gl.uniformMatrix4fv(u.VPM, false, VPM); gl.uniformMatrix4x3fv(u.to, false, to); gl.uniform1i(u.pic, 0); gl.uniform1f(u.layer, i);
+      gl.uniform1i(u.lamps, 2); gl.uniform1f(u.lamp, lamp);
+      if (name === "fieldSheet") {
+        gl.uniform3fv(u.corner, f.corners); gl.uniform1i(u.plate, 1);
+        gl.bindVertexArray(this.empty); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+      } else {
+        gl.enable(gl.BLEND); gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE);
+        gl.bindVertexArray(f.mesh); gl.drawElements(gl.TRIANGLES, f.count, gl.UNSIGNED_INT, 0); gl.disable(gl.BLEND);
+      }
+    }
+    gl.bindVertexArray(null);
   }
 
   // ---- the live flower
