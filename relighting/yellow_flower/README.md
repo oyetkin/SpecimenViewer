@@ -8,6 +8,7 @@ The original flower scan was performed by **Bünyamin Emre Efe**.
 
 | Open it | |
 |---|---|
+| **Model under a movable sun, with its shadows** | [in the VR app](https://oyetkin.github.io/SpecimenViewer/multimodal_vr_app/?flower=yellow#l=8) |
 | Splat with a movable lamp | [viewer](https://oyetkin.github.io/SpecimenViewer/experiments/gaussian_splatting/relight.html?scan=yellow_flower_relight) · [in the VR app](https://oyetkin.github.io/SpecimenViewer/multimodal_vr_app/?flower=yellow#l=6) |
 | Splat with the light removed, plain .ply | [viewer](https://oyetkin.github.io/SpecimenViewer/experiments/gaussian_splatting/viewer.html?scan=yellow_flower_unlit) |
 | Blender model in soft light | [in the VR app](https://oyetkin.github.io/SpecimenViewer/multimodal_vr_app/?flower=yellow#l=5) · [`yellow_flower_clean.blend`](yellow_flower_clean.blend) |
@@ -75,6 +76,25 @@ shade is ochre, because light there has passed through or bounced off other peta
 - **White gaps around the disc** in the first repainted photographs, and ragged edges where petals overlap. The gaps are now closed and the edges blended.
 - **A disc like a yellow button.** With one bright colour for all florets the disc went flat. Each floret now has its own.
 
+## Under a sun that moves
+
+The clean versions above lost the life of the photographs: soft light on smooth petals looks flat. So the model was taken further, until a computed sun gives back the photograph, and then the sun can go anywhere.
+
+![Photograph, model with computed sun and shadows, the same without cast shadows](images/sun_match.jpg)
+
+1. **Shadow or slope?** Each dark place on a petal is either in the shadow of something, or turned away from the sun. The model knows what stands between it and the sun, and decides (`sunlit.py`, `relief.py`).
+2. **Relief from brightness.** Sunlight grazed the petals at 18 degrees, so every fold shows as light and dark. Read backwards, that brightness gives the slope of each place, and the slopes give folds of up to half a millimetre. What slopes cannot explain at a fine scale stays in the paint as veins.
+3. **Check.** Lit by a computed sun from the same place, the petals match the photographed ones at 30.6 dB, laid flat. In the whole picture it is 23.4 dB where the sun reaches and 20.0 dB with the model's own shadows (`sun.py`): outlines are a pixel or two off, and some shadows fall too long at the base of the lower petals.
+
+![The new receptacle](images/receptacle.jpg)
+
+**The receptacle was too regular** and looked like plastic. It is grown anew (`cup.py`) after the [reference photographs](../../yellow_flower/reference/): every bract with its own width, length, bend, twist and dry tip, paler ones between them, ribs that fade, a bumpy and blotched skin,
+a cup that sits askew on a crooked stem. **All of this is made up**; the scan never saw it.
+
+![Four suns](images/moving_sun.jpg)
+
+It is layer 9 of the [VR app](https://oyetkin.github.io/SpecimenViewer/multimodal_vr_app/?flower=yellow#l=8). How much light passes through a petal, and the brightness under a high sun (it follows as a camera's exposure would), are choices.
+
 ## What to keep in mind
 
 - **Assumed:** the sides, the underside, the stem and the white down come from the Blender model, not from the scan. The overall brightness of the yellow is the model's.
@@ -106,4 +126,6 @@ python ../../light_field/lf_build_planar.py ../../examples/raster_scan_yellow_fl
     --cameras ../../yellow_flower/fit/cameras.npz --sun=-0.8055,-0.4710,0.3596 -out work/lf --title "Yellow flower"
 python ../../multimodal_vr_app/tools/bake_yellow.py live --clean    # VR app: model
 python ../../multimodal_vr_app/tools/bake_clean.py --basisu path/to/basisu    # VR app: light field
+python sunlit.py && python relief.py && python sun.py               # relief, and the check against the photograph, 1 min
+python export_sun.py                                                # VR app: the model for the movable sun
 ```

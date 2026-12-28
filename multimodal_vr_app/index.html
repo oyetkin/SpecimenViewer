@@ -16,7 +16,14 @@
   #modes { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-bottom: 8px; }
   #modes button { text-align: center; }
   #see { padding: 7px 12px; cursor: pointer; background: rgba(60,60,60,.55); border-radius: 6px; }
-  #light[hidden], #see[hidden] { display: none; }
+  #sun { background: rgba(60,60,60,.55); border-radius: 6px; padding: 8px 12px; display: grid; gap: 7px; justify-items: center; }
+  #sun button { width: 100%; text-align: center; padding: 6px 8px; font-size: 13px; }
+  #sun label { justify-self: start; cursor: pointer; }
+  #sun input { accent-color: #e33; margin: 0 6px 0 0; vertical-align: -1px; }
+  #dial { width: 112px; height: 112px; touch-action: none; cursor: pointer; }
+  #dial circle { fill: rgba(0,0,0,.25); stroke: #888; stroke-width: 1; }
+  #dial #knob { fill: #ffd54a; stroke: #fff; stroke-width: 2; }
+  #sun[hidden], #light[hidden], #see[hidden] { display: none; }
   #see:has(:disabled) { color: #777; cursor: default; }
   #see input { accent-color: #e33; margin: 0 6px 0 0; vertical-align: -1px; }
   #nav { position: fixed; top: 10px; left: 10px; display: flex; flex-wrap: wrap; gap: 6px; max-width: 45%; }
@@ -26,13 +33,14 @@
   #vr { position: fixed; right: 10px; bottom: 10px; display: none; font: 600 16px system-ui, sans-serif; color: #fff; background: #2a6df4; border: 0; border-radius: 8px; padding: 12px 20px; }
   #fold { display: none; position: fixed; top: 10px; left: 46%; transform: translateX(-50%); width: 36px; height: 36px; padding: 0; border-radius: 18px; text-align: center; font-size: 16px; line-height: 34px; }
   @media (pointer: coarse), (max-width: 700px) { #fold { display: block; } }
+  @media (max-width: 700px), (max-height: 760px) { #side { gap: 4px; max-height: calc(100% - 80px); overflow-y: auto; } #side button { padding: 4px 9px; font-size: 13px; } #dial { width: 92px; height: 92px; } }
   .folded #side, .folded #nav, .folded #hud { display: none; }
   #msg { position: fixed; left: 50%; top: 50%; transform: translate(-50%,-50%); max-width: 80%; text-align: center; color: #ccc; }
 </style>
 </head>
 <body>
 <canvas id="view"></canvas>
-<div id="side"><div id="modes"><button id="live">Live 3D</button><button id="pics">Pictures</button></div><label id="see" title="Shows what lies behind the surfaces. Live 3D only." hidden><input type="checkbox" id="through"> Transparent</label><button id="light" title="Lamps for the clean splat (G)" hidden></button></div>
+<div id="side"><div id="modes"><button id="live">Live 3D</button><button id="pics">Pictures</button></div><label id="see" title="Shows what lies behind the surfaces. Live 3D only." hidden><input type="checkbox" id="through"> Transparent</label><button id="light" title="Lamps for the clean splat (G)" hidden></button><div id="sun" hidden><svg id="dial" viewBox="-56 -56 112 112" role="img" aria-label="Where the sun stands. The middle is your side of the flower."><circle r="50"/><circle r="30"/><circle id="knob" r="9"/></svg><button id="photosun">Sun as photographed</button><label><input type="checkbox" id="paper"> Paper</label></div></div>
 <nav id="nav"><a data-flower="purple" href="?flower=purple">Purple flower</a><a data-flower="yellow" href="?flower=yellow">Yellow flower</a><a href="../index.html">Four layers</a><a href="../360_scan_purple_flower.html">Purple flower scan</a></nav>
 <button id="fold" aria-label="Hide the buttons" aria-expanded="true">▲</button>
 <div id="hud"></div>
